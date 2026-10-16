@@ -41,6 +41,7 @@ public sealed class RcuPlanCompiler
         var steps = new List<IGraphExecutionStep>();
         var ownedDisposables = new List<IDisposable>();
         var volumeControllers = new Dictionary<string, IVolumeController>(StringComparer.OrdinalIgnoreCase);
+        var resamplers = new Dictionary<string, ISincResampler>(StringComparer.OrdinalIgnoreCase);
         var captureBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
         var renderBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
 
@@ -106,11 +107,25 @@ public sealed class RcuPlanCompiler
                 if (link.ConversionMetadata?.RequiresResampling == true)
                 {
                     int resampleOutSlot = currentSlot++;
-                    var resampler = new SincResampler(new ResamplerConfig(
-                        sourceFormat.SampleRate,
-                        nodeSampleRate,
-                        sourceFormat.Channels));
-                    ownedDisposables.Add(resampler);
+                    ISincResampler resampler;
+                    if (previousPlan != null && previousPlan.TryGetResampler(link.Id, out var existingResampler) &&
+                        existingResampler is SincResampler sinc &&
+                        sinc.SourceSampleRate == sourceFormat.SampleRate &&
+                        sinc.TargetSampleRate == nodeSampleRate &&
+                        sinc.Channels == sourceFormat.Channels)
+                    {
+                        resampler = sinc;
+                    }
+                    else
+                    {
+                        resampler = new SincResampler(new ResamplerConfig(
+                            sourceFormat.SampleRate,
+                            nodeSampleRate,
+                            sourceFormat.Channels));
+                    }
+
+                    resamplers[link.Id] = resampler;
+                    ownedDisposables.Add((IDisposable)resampler);
 
                     steps.Add(new ResampleStep(link.Id, resampler, null, processedSlot, resampleOutSlot, sourceFormat.Channels));
                     processedSlot = resampleOutSlot;
@@ -122,6 +137,16 @@ public sealed class RcuPlanCompiler
                     int matrixOutSlot = currentSlot++;
                     steps.Add(new ChannelMatrixStep(link.Id, link.ConversionMetadata.ChannelMatrix, processedSlot, matrixOutSlot));
                     processedSlot = matrixOutSlot;
+                }
+
+                // Ensure dedicated link scratch slot (Fan-out isolation)
+                // If neither resampling nor channel matrixing created a unique slot, processedSlot still equals sourceSlot.
+                // We must isolate the buffer so that link volume/mute does NOT mutate the source slot and corrupt sibling links.
+                if (processedSlot == sourceSlot)
+                {
+                    int isolatedSlot = currentSlot++;
+                    steps.Add(new MixStep($"Isolate:{link.Id}", sourceSlot, isolatedSlot, sourceFormat.Channels, clearDestinationFirst: true));
+                    processedSlot = isolatedSlot;
                 }
 
                 // Step C: Route Link Volume Smoother
@@ -168,7 +193,8 @@ public sealed class RcuPlanCompiler
             volumeControllers,
             captureBuffers,
             renderBuffers,
-            ownedDisposables);
+            ownedDisposables,
+            resamplers);
     }
 
     private static IVolumeController ResolveVolumeController(
@@ -178,20 +204,24 @@ public sealed class RcuPlanCompiler
         int sampleRate,
         GraphExecutionPlan? previousPlan)
     {
-        // State preservation: if entity existed in previous plan, reuse smooth gain
-        var controller = new VolumeSmoother(
-            initialGain: targetGain,
-            muted: isMuted,
-            sampleRate: sampleRate);
-
-        if (previousPlan?.TrySetVolume(entityId, targetGain) == false)
+        if (previousPlan != null && previousPlan.TryGetVolumeController(entityId, out var prevController) && prevController != null)
         {
-            // Brand new route: ramp from zero to eliminate startup click
-            controller.Reset(initialGain: 0.0f, muted: isMuted);
+            var controller = new VolumeSmoother(
+                initialGain: prevController.CurrentGain,
+                muted: isMuted,
+                sampleRate: sampleRate);
             controller.Gain = targetGain;
+            return controller;
         }
-
-        return controller;
+        else
+        {
+            var controller = new VolumeSmoother(
+                initialGain: 0.0f,
+                muted: isMuted,
+                sampleRate: sampleRate);
+            controller.Gain = targetGain;
+            return controller;
+        }
     }
 
     private static AudioFormat GetNodeOutputFormat(AudioNode node) => node switch

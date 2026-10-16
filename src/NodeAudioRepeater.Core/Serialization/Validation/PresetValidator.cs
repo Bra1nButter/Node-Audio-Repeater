@@ -57,8 +57,8 @@ public sealed class PresetValidator : IPresetValidator
             return result;
         }
 
-        var nodeMap = new Dictionary<string, NodePresetDto>(StringComparer.Ordinal);
-        var portMap = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var nodeMap = new Dictionary<string, NodePresetDto>(StringComparer.OrdinalIgnoreCase);
+        var portMap = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < preset.Nodes.Count; i++)
         {
@@ -112,7 +112,7 @@ public sealed class PresetValidator : IPresetValidator
             }
 
             // Ports validation
-            var nodePorts = new HashSet<string>(StringComparer.Ordinal);
+            var nodePorts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             portMap[node.Id] = nodePorts;
 
             if (node.Ports == null || node.Ports.Count == 0)
@@ -145,8 +145,8 @@ public sealed class PresetValidator : IPresetValidator
             return result;
         }
 
-        var linkIds = new HashSet<string>(StringComparer.Ordinal);
-        var connectedEndpoints = new HashSet<string>(StringComparer.Ordinal);
+        var linkIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var connectedEndpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < preset.Links.Count; i++)
         {

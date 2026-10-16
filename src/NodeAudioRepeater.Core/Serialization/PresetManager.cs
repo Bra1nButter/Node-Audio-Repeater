@@ -84,7 +84,7 @@ public sealed class PresetManager : IPresetManager
 
         var validation = _validator.Validate(preset);
         if (!validation.IsValid)
-            throw new InvalidOperationException($"Cannot save invalid preset: {validation.Errors[0].Message}");
+            throw new PresetValidationException(validation);
 
         string json = PresetSerializer.Serialize(preset);
         string? dir = Path.GetDirectoryName(filePath);
@@ -101,7 +101,7 @@ public sealed class PresetManager : IPresetManager
 
         var validation = _validator.Validate(preset);
         if (!validation.IsValid)
-            throw new InvalidOperationException($"Cannot save invalid preset: {validation.Errors[0].Message}");
+            throw new PresetValidationException(validation);
 
         string json = PresetSerializer.Serialize(preset);
         string? dir = Path.GetDirectoryName(filePath);

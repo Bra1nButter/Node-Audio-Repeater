@@ -77,8 +77,8 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
     public LockFreeSpscRingBuffer(int minimumCapacity)
     {
-        if (minimumCapacity <= 0)
-            throw new ArgumentOutOfRangeException(nameof(minimumCapacity), minimumCapacity, "Capacity must be positive.");
+        if (minimumCapacity <= 0 || minimumCapacity > (1 << 30))
+            throw new ArgumentOutOfRangeException(nameof(minimumCapacity), minimumCapacity, "Capacity must be positive and not exceed 2^30.");
 
         // Enforce power-of-two sizing for bitwise wrap-around
         _capacity = (int)BitOperations.RoundUpToPowerOf2((uint)minimumCapacity);

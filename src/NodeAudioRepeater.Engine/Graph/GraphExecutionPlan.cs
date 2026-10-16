@@ -16,6 +16,7 @@ public sealed class GraphExecutionPlan : IDisposable
     private readonly GraphExecutionContext _context;
     private readonly List<IDisposable> _ownedDisposables;
     private readonly IReadOnlyDictionary<string, IVolumeController> _volumeControllers;
+    private readonly IReadOnlyDictionary<string, ISincResampler> _resamplers;
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _captureBuffers;
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _renderBuffers;
 
@@ -34,7 +35,8 @@ public sealed class GraphExecutionPlan : IDisposable
         IReadOnlyDictionary<string, IVolumeController> volumeControllers,
         IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> captureBuffers,
         IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> renderBuffers,
-        List<IDisposable> ownedDisposables)
+        List<IDisposable> ownedDisposables,
+        IReadOnlyDictionary<string, ISincResampler>? resamplers = null)
     {
         Generation = generation;
         CompiledAt = DateTimeOffset.UtcNow;
@@ -42,6 +44,7 @@ public sealed class GraphExecutionPlan : IDisposable
         _steps = steps ?? throw new ArgumentNullException(nameof(steps));
         _context = new GraphExecutionContext(pool ?? throw new ArgumentNullException(nameof(pool)));
         _volumeControllers = volumeControllers ?? new Dictionary<string, IVolumeController>();
+        _resamplers = resamplers ?? new Dictionary<string, ISincResampler>();
         _captureBuffers = captureBuffers ?? new Dictionary<string, LockFreeSpscRingBuffer<float>>();
         _renderBuffers = renderBuffers ?? new Dictionary<string, LockFreeSpscRingBuffer<float>>();
         _ownedDisposables = ownedDisposables ?? [];
@@ -92,6 +95,12 @@ public sealed class GraphExecutionPlan : IDisposable
         }
         return false;
     }
+
+    public bool TryGetVolumeController(string entityId, out IVolumeController? controller) =>
+        _volumeControllers.TryGetValue(entityId, out controller);
+
+    public bool TryGetResampler(string entityId, out ISincResampler? resampler) =>
+        _resamplers.TryGetValue(entityId, out resampler);
 
     public LockFreeSpscRingBuffer<float>? GetCaptureBuffer(string nodeId) =>
         _captureBuffers.GetValueOrDefault(nodeId);

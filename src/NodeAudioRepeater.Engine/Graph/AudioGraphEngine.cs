@@ -24,6 +24,7 @@ public sealed class AudioGraphEngine : IDisposable
 
     private AudioRoutingGraphModel? _graph;
     private int _bufferFrameSize = 128;
+    private volatile string? _masterClockNodeId;
     private volatile bool _isRunning;
     private bool _disposed;
 
@@ -157,8 +158,17 @@ public sealed class AudioGraphEngine : IDisposable
             return;
         }
 
-        // Trigger master graph processing if this render node drives the clock
-        _coordinator.ExecuteAudioBlock(frameCount);
+        // If no master clock node has been designated yet, the first render node claiming it becomes master
+        if (_masterClockNodeId == null)
+        {
+            Interlocked.CompareExchange(ref _masterClockNodeId, nodeId, null);
+        }
+
+        // Trigger master graph processing ONLY if this render node drives the clock
+        if (string.Equals(nodeId, _masterClockNodeId, StringComparison.OrdinalIgnoreCase))
+        {
+            _coordinator.ExecuteAudioBlock(frameCount);
+        }
 
         var ringBuffer = plan.GetRenderBuffer(nodeId);
         if (ringBuffer != null)
@@ -181,6 +191,8 @@ public sealed class AudioGraphEngine : IDisposable
 
         var requiredCaptureNodes = _graph.Nodes.OfType<InputDeviceNode>().ToList();
         var requiredRenderNodes = _graph.Nodes.OfType<OutputDeviceNode>().ToList();
+
+        _masterClockNodeId = requiredRenderNodes.FirstOrDefault()?.Id;
 
         var requiredIds = new HashSet<string>(
             requiredCaptureNodes.Select(n => n.Id).Concat(requiredRenderNodes.Select(n => n.Id)),
