@@ -88,7 +88,7 @@ Every feature identified during the Survey phase is mapped to a concrete milesto
 
 | # | Name | Scope | Dependencies | Status |
 |---|------|-------|-------------|--------|
-| **M1** | Audio Hardware Abstraction & WASAPI Engine | Solution setup (`NodeAudioRepeater.sln`, `Core`, `Engine`), WASAPI Exclusive & Shared streaming, buffer configuration (64–512 frames), event-driven audio loop with MMCSS priority, device discovery and hotplug recovery | None | PLANNED |
+| **M1** | Audio Hardware Abstraction & WASAPI Engine | Solution setup (`NodeAudioRepeater.sln`, `Core`, `Engine`), WASAPI Exclusive & Shared streaming, buffer configuration (64–512 frames), event-driven audio loop with MMCSS priority, device discovery and hotplug recovery | None | DONE (`daab62b`, 169/169 tests pass) |
 | **M2** | Real-Time Audio DSP & Format Pipeline | Canonical Float32 DSP, polyphase Kaiser sinc resampler (44.1k–192k), closed-loop PI watermark regulation, bit-depth converters (16/24/32) with TPDF dither, channel matrix (ITU-R BS.775), anti-click volume faders (0.0–2.0), quality modes (Auto worst, Auto best, Manual) | M1 | PLANNED |
 | **M3** | Dynamic M:N Routing Graph & JSON Serialization | SSoT `AudioRoutingGraphModel`, multi-in/multi-out DAG, lock-free RCU plan compiler & atomic pointer swap, cache-line padded SPSC ring buffers, zero-allocation audio invariants, JSON serialization engine | M2 | PLANNED |
 | **M4** | Modern Minimalist Dual-View UI | `NodeAudioRepeater.App` (WPF .NET 10), interactive Node Graph Canvas (draggable nodes, bezier cables, faders, meters), Tabular DataGrid view, String DSL editor with EBNF parser & live linter, Two-Way GraphSyncCoordinator with suppression tokens | M3 | PLANNED |
