@@ -19,10 +19,12 @@ public sealed class WasapiStreamClient : IAudioStreamClient
     private readonly AudioDeviceInfo _device;
     private readonly AudioStreamConfig _config;
     private readonly AudioFormat _streamFormat;
+    private readonly object _lifecycleLock = new();
 
     private WasapiAudioClient? _audioClient;
     private Thread? _workerThread;
     private AudioCallback? _callback;
+    private TimerResolutionScope? _timerScope;
 
     private readonly AutoResetEvent _bufferReadyEvent = new(false);
     private readonly ManualResetEvent _stopEvent = new(false);
@@ -56,52 +58,89 @@ public sealed class WasapiStreamClient : IAudioStreamClient
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(callback);
 
-        if (_isRunning)
-            throw new InvalidOperationException("Audio stream is already running.");
-
-        _callback = callback;
-        _stopEvent.Reset();
-        _bufferReadyEvent.Reset();
-
-        WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat);
-        _audioClient = new WasapiAudioClient(_mmDevice);
-        _audioClient.Initialize(_config, _bufferReadyEvent.SafeWaitHandle.DangerousGetHandle(), waveFormat);
-
-        // Pre-allocate conversion buffer for worst-case buffer frame count
-        int maxFrames = Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2;
-        _conversionBuffer = new float[maxFrames * _streamFormat.Channels];
-
-        _isRunning = true;
-        string threadName = $"WASAPI-{(_device.IsCapture ? "Cap" : "Rnd")}-{_device.Name}";
-        _workerThread = new Thread(_device.IsCapture ? RunCaptureLoop : RunRenderLoop)
+        lock (_lifecycleLock)
         {
-            Name = threadName,
-            IsBackground = true,
-            Priority = ThreadPriority.Highest
-        };
-        _workerThread.Start();
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            if (_isRunning)
+                throw new InvalidOperationException("Audio stream is already running.");
+
+            TeardownAudioClientUnderLock();
+
+            _callback = callback;
+            _stopEvent.Reset();
+            _bufferReadyEvent.Reset();
+
+            WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat);
+            _audioClient = new WasapiAudioClient(_mmDevice);
+            _audioClient.Initialize(_config, _bufferReadyEvent.SafeWaitHandle.DangerousGetHandle(), waveFormat);
+
+            // Pre-allocate conversion buffer for worst-case buffer frame count
+            int maxFrames = Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2;
+            _conversionBuffer = new float[maxFrames * _streamFormat.Channels];
+
+            _timerScope?.Dispose();
+            _timerScope = TimerResolutionScope.Acquire();
+
+            _isRunning = true;
+            string threadName = $"WASAPI-{(_device.IsCapture ? "Cap" : "Rnd")}-{_device.Name}";
+            _workerThread = new Thread(_device.IsCapture ? RunCaptureLoop : RunRenderLoop)
+            {
+                Name = threadName,
+                IsBackground = true,
+                Priority = ThreadPriority.Highest
+            };
+            _workerThread.SetApartmentState(ApartmentState.MTA);
+            _workerThread.Start();
+        }
     }
 
     public void Stop()
     {
-        if (!_isRunning)
-            return;
+        Thread? workerToJoin = null;
 
-        _isRunning = false;
-        _stopEvent.Set();
-
-        if (_workerThread != null && _workerThread.IsAlive)
+        lock (_lifecycleLock)
         {
-            if (!_workerThread.Join(1500))
+            if (!_isRunning && _audioClient == null && _workerThread == null)
+                return;
+
+            _isRunning = false;
+
+            try
             {
-                // Force exit if thread does not terminate within timeout
+                if (!_disposed)
+                {
+                    _stopEvent.Set();
+                }
+            }
+            catch (ObjectDisposedException) { }
+
+            if (_workerThread != null && _workerThread != Thread.CurrentThread && _workerThread.IsAlive)
+            {
+                workerToJoin = _workerThread;
             }
             _workerThread = null;
+
+            TeardownAudioClientUnderLock();
+
+            _timerScope?.Dispose();
+            _timerScope = null;
         }
 
-        try { _audioClient?.Stop(); } catch { }
-        try { _audioClient?.Dispose(); } catch { }
-        _audioClient = null;
+        if (workerToJoin != null)
+        {
+            workerToJoin.Join(1500);
+        }
+    }
+
+    private void TeardownAudioClientUnderLock()
+    {
+        if (_audioClient != null)
+        {
+            try { _audioClient.Stop(); } catch { }
+            try { _audioClient.Dispose(); } catch { }
+            _audioClient = null;
+        }
     }
 
     private void RunCaptureLoop()
@@ -119,16 +158,27 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
         try
         {
-            var captureClient = _audioClient!.AudioCaptureClient;
-            _audioClient.Start();
+            var audioClient = _audioClient;
+            if (audioClient == null) return;
+            var captureClient = audioClient.AudioCaptureClient;
+            audioClient.Start();
 
             while (_isRunning)
             {
-                int waitResult = WaitHandle.WaitAny(_waitHandles, 500);
+                int waitResult;
+                try
+                {
+                    waitResult = WaitHandle.WaitAny(_waitHandles, 500);
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+
                 if (waitResult == 1) break; // Stop signaled
                 if (waitResult == WaitHandle.WaitTimeout) continue; // Timeout: protect against driver freeze
 
-                while (true)
+                while (_isRunning)
                 {
                     int packetSize = captureClient.GetNextPacketSize();
                     if (packetSize <= 0) break;
@@ -170,14 +220,30 @@ public sealed class WasapiStreamClient : IAudioStreamClient
                 }
             }
         }
+        catch (ObjectDisposedException)
+        {
+            // Clean exit if disposed during stream wait
+        }
         catch (COMException ex) when (WasapiAudioClient.IsDeviceInvalidated(ex.HResult))
         {
-            _isRunning = false;
+            lock (_lifecycleLock)
+            {
+                _isRunning = false;
+                TeardownAudioClientUnderLock();
+                _timerScope?.Dispose();
+                _timerScope = null;
+            }
             DeviceInvalidated?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
-            _isRunning = false;
+            lock (_lifecycleLock)
+            {
+                _isRunning = false;
+                TeardownAudioClientUnderLock();
+                _timerScope?.Dispose();
+                _timerScope = null;
+            }
             StreamErrorOccurred?.Invoke(this, ex);
         }
         finally
@@ -204,9 +270,12 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
         try
         {
-            var renderClient = _audioClient!.AudioRenderClient;
-            int totalBufferFrames = _audioClient.BufferSize;
+            var audioClient = _audioClient;
+            if (audioClient == null) return;
+            var renderClient = audioClient.AudioRenderClient;
+            int totalBufferFrames = audioClient.BufferSize;
             int channels = _streamFormat.Channels;
+            bool isExclusive = audioClient.IsExclusive;
 
             // Pre-fill initial silence before Start() to prevent immediate startup underrun in Exclusive Mode
             IntPtr initialBuffer = renderClient.GetBuffer(totalBufferFrames);
@@ -217,16 +286,37 @@ public sealed class WasapiStreamClient : IAudioStreamClient
             }
             renderClient.ReleaseBuffer(totalBufferFrames, AudioClientBufferFlags.Silent);
 
-            _audioClient.Start();
+            audioClient.Start();
 
             while (_isRunning)
             {
-                int waitResult = WaitHandle.WaitAny(_waitHandles, 500);
+                int waitResult;
+                try
+                {
+                    waitResult = WaitHandle.WaitAny(_waitHandles, 500);
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+
                 if (waitResult == 1) break; // Stop signaled
                 if (waitResult == WaitHandle.WaitTimeout) continue;
 
-                int padding = _audioClient.CurrentPadding;
-                int framesToWrite = totalBufferFrames - padding;
+                // WASAPI Protocol: Distinguish Exclusive vs Shared Event-Driven mode
+                // In Exclusive Event-Driven mode, the driver expects the entire allocated buffer (totalBufferFrames).
+                // Querying CurrentPadding and requesting partial frames violates the contract and causes AUDCLNT_E_BUFFER_SIZE_ERROR (0x88890018).
+                // In Shared Mode, available space is dynamic (totalBufferFrames - CurrentPadding).
+                int framesToWrite;
+                if (isExclusive)
+                {
+                    framesToWrite = totalBufferFrames;
+                }
+                else
+                {
+                    int padding = audioClient.CurrentPadding;
+                    framesToWrite = totalBufferFrames - padding;
+                }
 
                 if (framesToWrite <= 0) continue;
 
@@ -259,14 +349,30 @@ public sealed class WasapiStreamClient : IAudioStreamClient
                 }
             }
         }
+        catch (ObjectDisposedException)
+        {
+            // Clean exit if disposed during stream wait
+        }
         catch (COMException ex) when (WasapiAudioClient.IsDeviceInvalidated(ex.HResult))
         {
-            _isRunning = false;
+            lock (_lifecycleLock)
+            {
+                _isRunning = false;
+                TeardownAudioClientUnderLock();
+                _timerScope?.Dispose();
+                _timerScope = null;
+            }
             DeviceInvalidated?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
-            _isRunning = false;
+            lock (_lifecycleLock)
+            {
+                _isRunning = false;
+                TeardownAudioClientUnderLock();
+                _timerScope?.Dispose();
+                _timerScope = null;
+            }
             StreamErrorOccurred?.Invoke(this, ex);
         }
         finally
@@ -290,12 +396,21 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
     public void Dispose()
     {
-        if (!_disposed)
+        lock (_lifecycleLock)
         {
-            Stop();
-            _bufferReadyEvent.Dispose();
-            _stopEvent.Dispose();
+            if (_disposed)
+                return;
+
             _disposed = true;
+        }
+
+        Stop();
+
+        lock (_lifecycleLock)
+        {
+            try { _bufferReadyEvent.Dispose(); } catch { }
+            try { _stopEvent.Dispose(); } catch { }
+            try { _mmDevice.Dispose(); } catch { }
         }
     }
 }

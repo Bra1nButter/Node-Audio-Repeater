@@ -35,4 +35,23 @@ public class NativeMethodsTests
         Assert.Equal(0u, beginResult);
         Assert.Equal(0u, endResult);
     }
+
+    [Fact]
+    [Trait("Category", "Interop")]
+    public void TimerResolutionScope_AcquiresAndReleasesRefCountsCleanly()
+    {
+        TimerResolutionScope.Reset();
+        Assert.Equal(0, TimerResolutionScope.ActiveLeaseCount);
+
+        using (var lease1 = TimerResolutionScope.Acquire())
+        {
+            Assert.Equal(1, TimerResolutionScope.ActiveLeaseCount);
+            using (var lease2 = TimerResolutionScope.Acquire())
+            {
+                Assert.Equal(2, TimerResolutionScope.ActiveLeaseCount);
+            }
+            Assert.Equal(1, TimerResolutionScope.ActiveLeaseCount);
+        }
+        Assert.Equal(0, TimerResolutionScope.ActiveLeaseCount);
+    }
 }

@@ -7,6 +7,7 @@ namespace NodeAudioRepeater.Core.Mocks;
 
 /// <summary>
 /// Deterministic mock audio streaming client for automated unit and scenario tests.
+/// Thread-safe under concurrent Start/Stop/SimulateBufferCycle invocations.
 /// </summary>
 public sealed class MockAudioStreamClient : IAudioStreamClient
 {
@@ -14,6 +15,7 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
     private readonly AudioStreamConfig _config;
     private readonly int _actualBufferFrameSize;
     private readonly float[] _buffer;
+    private readonly object _syncLock = new();
 
     private AudioCallback? _callback;
     private volatile bool _isRunning;
@@ -49,56 +51,73 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(callback);
 
-        if (_isRunning)
-            throw new InvalidOperationException("Stream is already running.");
+        lock (_syncLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
-        _callback = callback;
-        _isRunning = true;
+            if (_isRunning)
+                throw new InvalidOperationException("Stream is already running.");
+
+            _callback = callback;
+            _isRunning = true;
+        }
     }
 
     public void Stop()
     {
-        _isRunning = false;
-        _callback = null;
+        lock (_syncLock)
+        {
+            _isRunning = false;
+            _callback = null;
+        }
     }
 
     /// <summary>
     /// Manually simulates a single buffer pump cycle for deterministic testing.
+    /// Thread-safe against concurrent calls to Stop() and Start().
     /// </summary>
     public void SimulateBufferCycle(float frequency = 440.0f)
     {
-        if (!_isRunning || _callback == null)
-            throw new InvalidOperationException("Stream is not running.");
-
-        int channels = _config.TargetChannels;
-        int frameCount = _actualBufferFrameSize;
-        Span<float> span = _buffer.AsSpan(0, frameCount * channels);
-
-        if (_device.IsCapture)
+        lock (_syncLock)
         {
-            // Synthesize deterministic sine wave
-            double phaseIncrement = 2.0 * Math.PI * frequency / _config.TargetSampleRate;
-            int idx = 0;
-            for (int f = 0; f < frameCount; f++)
-            {
-                float sample = (float)Math.Sin(_phase);
-                _phase += phaseIncrement;
-                if (_phase > 2.0 * Math.PI) _phase -= 2.0 * Math.PI;
+            var cb = _callback;
+            if (!_isRunning || cb == null)
+                throw new InvalidOperationException("Stream is not running.");
 
-                for (int c = 0; c < channels; c++)
+            int channels = _config.TargetChannels;
+            int frameCount = _actualBufferFrameSize;
+            Span<float> span = _buffer.AsSpan(0, frameCount * channels);
+
+            if (_device.IsCapture)
+            {
+                // Synthesize deterministic sine wave
+                double phaseIncrement = 2.0 * Math.PI * frequency / _config.TargetSampleRate;
+                int idx = 0;
+                for (int f = 0; f < frameCount; f++)
                 {
-                    span[idx++] = sample;
+                    float sample = (float)Math.Sin(_phase);
+                    _phase += phaseIncrement;
+                    if (_phase > 2.0 * Math.PI) _phase -= 2.0 * Math.PI;
+
+                    for (int c = 0; c < channels; c++)
+                    {
+                        span[idx++] = sample;
+                    }
                 }
             }
-        }
-        else
-        {
-            span.Clear();
-        }
+            else
+            {
+                span.Clear();
+            }
 
-        _callback.Invoke(span, frameCount, channels);
-        Interlocked.Add(ref _totalFramesProcessed, frameCount);
-        Interlocked.Increment(ref _callbackCount);
+            if (cb != null)
+            {
+                cb.Invoke(span, frameCount, channels);
+            }
+
+            Interlocked.Add(ref _totalFramesProcessed, frameCount);
+            Interlocked.Increment(ref _callbackCount);
+        }
     }
 
     /// <summary>
@@ -106,7 +125,11 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
     /// </summary>
     public void SimulateDeviceInvalidation()
     {
-        _isRunning = false;
+        lock (_syncLock)
+        {
+            _isRunning = false;
+            _callback = null;
+        }
         DeviceInvalidated?.Invoke(this, EventArgs.Empty);
     }
 
@@ -115,16 +138,23 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
     /// </summary>
     public void SimulateStreamError(Exception ex)
     {
-        _isRunning = false;
+        lock (_syncLock)
+        {
+            _isRunning = false;
+            _callback = null;
+        }
         StreamErrorOccurred?.Invoke(this, ex);
     }
 
     public void Dispose()
     {
-        if (!_disposed)
+        lock (_syncLock)
         {
-            Stop();
-            _disposed = true;
+            if (!_disposed)
+            {
+                Stop();
+                _disposed = true;
+            }
         }
     }
 }

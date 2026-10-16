@@ -171,10 +171,24 @@ public sealed class WasapiAudioClient : IDisposable
         _client.SetEventHandle(eventHandle);
     }
 
+    /// <summary>
+    /// Computes WASAPI duration in 100-nanosecond units (HNS) for a given frame count and sample rate.
+    /// Uses 64-bit integer arithmetic with midpoint half-sample bias for exact rounding and zero clock drift.
+    /// </summary>
     public static long ComputeHnsDuration(int frameCount, int sampleRate)
     {
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "Sample rate must be positive.");
-        return (long)Math.Round((double)frameCount * 10_000_000.0 / sampleRate);
+        return ((long)frameCount * 10_000_000L + (sampleRate / 2)) / sampleRate;
+    }
+
+    /// <summary>
+    /// Reconstructs the exact frame count from a WASAPI 100-nanosecond duration.
+    /// Uses 64-bit integer arithmetic with midpoint half-divisor bias for 100% bijective round-trip recovery.
+    /// </summary>
+    public static int ComputeFrameCountFromHns(long hnsDuration, int sampleRate)
+    {
+        if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "Sample rate must be positive.");
+        return (int)((hnsDuration * sampleRate + 5_000_000L) / 10_000_000L);
     }
 
     public static bool IsDeviceInvalidated(int hResult) =>

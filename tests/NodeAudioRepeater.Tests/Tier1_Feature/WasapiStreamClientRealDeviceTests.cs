@@ -60,4 +60,39 @@ public class WasapiStreamClientRealDeviceTests
         Assert.True(client.ActualBufferFrameSize > 0);
         Assert.True(client.ActualLatencyMilliseconds > 0);
     }
+
+    [Fact]
+    [Trait("Category", "WasapiRealHardware")]
+    public void WasapiStreamClient_WorkerThread_HasMtaApartmentState()
+    {
+        using var enumerator = new DeviceEnumerator();
+        var defaultRender = enumerator.GetDefaultDevice(capture: false);
+        if (defaultRender == null) return;
+
+        var mmDevice = enumerator.GetMMDevice(defaultRender.Id);
+        var config = new AudioStreamConfig(
+            bufferFrameSize: 480,
+            exclusiveMode: false,
+            targetSampleRate: defaultRender.DefaultFormat.SampleRate,
+            targetBitDepth: defaultRender.DefaultFormat.BitDepth,
+            targetChannels: defaultRender.DefaultFormat.Channels,
+            enableMmcss: false,
+            autoFallbackToShared: true);
+
+        using var client = new WasapiStreamClient(mmDevice, defaultRender, config);
+        ApartmentState observedApartment = ApartmentState.Unknown;
+        using var signal = new ManualResetEventSlim(false);
+
+        client.Start((span, frameCount, channelCount) =>
+        {
+            observedApartment = Thread.CurrentThread.GetApartmentState();
+            signal.Set();
+        });
+
+        bool received = signal.Wait(TimeSpan.FromSeconds(2));
+        client.Stop();
+
+        Assert.True(received);
+        Assert.Equal(ApartmentState.MTA, observedApartment);
+    }
 }

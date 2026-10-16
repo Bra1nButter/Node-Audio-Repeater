@@ -77,7 +77,7 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var flow = capture ? DataFlow.Capture : DataFlow.Render;
-        var endpoints = _enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active);
+        using var endpoints = _enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active);
 
         var list = new List<AudioDeviceInfo>();
         foreach (var dev in endpoints)
@@ -91,6 +91,10 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
             {
                 // Stale endpoint during enumeration race, continue
             }
+            finally
+            {
+                dev.Dispose();
+            }
         }
         return list;
     }
@@ -103,7 +107,7 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 
         try
         {
-            var dev = _enumerator.GetDevice(deviceId);
+            using var dev = _enumerator.GetDevice(deviceId);
             if (dev == null || dev.State != DeviceState.Active)
                 return null;
 
@@ -132,7 +136,10 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 
         if (_enumerator.TryGetDefaultAudioEndpoint(flow, naudioRole, out var dev))
         {
-            return GetOrCreateDeviceInfo(dev, capture);
+            using (dev)
+            {
+                return GetOrCreateDeviceInfo(dev, capture);
+            }
         }
         return null;
     }
