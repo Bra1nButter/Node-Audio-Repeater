@@ -8,6 +8,7 @@
     <IsTestProject>true</IsTestProject>
     <RootNamespace>NodeAudioRepeater.Tests</RootNamespace>
     <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,5 +27,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\NodeAudioRepeater.Core\NodeAudioRepeater.Core.csproj" />
     <ProjectReference Include="..\..\src\NodeAudioRepeater.Engine\NodeAudioRepeater.Engine.csproj" />
+    <ProjectReference Include="..\..\src\NodeAudioRepeater.App\NodeAudioRepeater.App.csproj" />
   </ItemGroup>
 </Project>
