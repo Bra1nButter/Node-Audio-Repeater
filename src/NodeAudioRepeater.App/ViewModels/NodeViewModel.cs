@@ -10,6 +10,9 @@ namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed class NodeViewModel : ViewModelBase
 {
+    public const double PeakMeterTrackWidth = 240.0;
+    public const double MinimapScale = 0.08;
+
     private string _id;
     private string _name;
     private AudioNodeType _nodeType;
@@ -21,6 +24,7 @@ public sealed class NodeViewModel : ViewModelBase
     private int _bitDepth = 32;
     private int _channels = 2;
     private int _bufferFrameSize = 128;
+    private bool _exclusiveMode;
     private QualityMode _qualityMode = QualityMode.Manual;
     private bool _enableLimiter;
     private string _deviceId = string.Empty;
@@ -30,7 +34,22 @@ public sealed class NodeViewModel : ViewModelBase
     private bool _isSelected;
     private bool _isSyncingDevices;
 
+    public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
+    public static int[] AvailableBitDepths => [16, 24, 32];
+    public static int[] AvailableChannels => [1, 2, 6, 8];
+    public static int[] AvailableBufferSizes => [64, 128, 256, 512, 1024];
+    public static QualityMode[] AvailableQualityModes => [QualityMode.Manual, QualityMode.AutoWorstSource, QualityMode.AutoBestSource];
+
     public Action? OnChanged { get; set; }
+    public Action<NodeViewModel>? OnDuplicateRequested { get; set; }
+    public Action<NodeViewModel>? OnDisconnectAllRequested { get; set; }
+    public Action<NodeViewModel>? OnDeleteRequested { get; set; }
+
+    public RelayCommand ToggleMuteCommand { get; }
+    public RelayCommand ResetVolumeCommand { get; }
+    public RelayCommand DuplicateNodeCommand { get; }
+    public RelayCommand DisconnectNodeCommand { get; }
+    public RelayCommand DeleteNodeCommand { get; }
 
     public string Id
     {
@@ -59,6 +78,7 @@ public sealed class NodeViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsInputDevice));
                 OnPropertyChanged(nameof(IsOutputDevice));
                 OnPropertyChanged(nameof(IsMixerNode));
+                OnPropertyChanged(nameof(NodeTypeDisplayText));
                 SyncRoleDevicesFromSpecificLists();
             }
         }
@@ -68,6 +88,14 @@ public sealed class NodeViewModel : ViewModelBase
     public bool IsInputDevice => _nodeType == AudioNodeType.InputDevice;
     public bool IsOutputDevice => _nodeType == AudioNodeType.OutputDevice;
     public bool IsMixerNode => _nodeType == AudioNodeType.Mixer;
+
+    public string NodeTypeDisplayText => _nodeType switch
+    {
+        AudioNodeType.InputDevice => "Вход (Capture)",
+        AudioNodeType.OutputDevice => "Выход (Render)",
+        AudioNodeType.Mixer => "Повторитель / Микшер",
+        _ => "Узел"
+    };
 
     public ObservableCollection<AudioDeviceInfo> AvailableDevices { get; } = [];
     public ObservableCollection<AudioDeviceInfo> AvailableCaptureDevices { get; } = [];
@@ -132,6 +160,7 @@ public sealed class NodeViewModel : ViewModelBase
             if (SetProperty(ref _x, value))
             {
                 UpdatePinPositions();
+                OnPropertyChanged(nameof(MinimapX));
                 OnChanged?.Invoke();
             }
         }
@@ -146,10 +175,16 @@ public sealed class NodeViewModel : ViewModelBase
             if (SetProperty(ref _y, value))
             {
                 UpdatePinPositions();
+                OnPropertyChanged(nameof(MinimapY));
                 OnChanged?.Invoke();
             }
         }
     }
+
+    public double MinimapX => _x * MinimapScale;
+    public double MinimapY => _y * MinimapScale;
+    public double MinimapWidth => 260.0 * MinimapScale;
+    public double MinimapHeight => 170.0 * MinimapScale;
 
     public float Volume
     {
@@ -176,18 +211,25 @@ public sealed class NodeViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _isMuted, value))
+            {
+                OnPropertyChanged(nameof(MuteButtonText));
                 OnChanged?.Invoke();
+            }
         }
     }
+
+    public string MuteButtonText => _isMuted ? "🔇 MUTE" : "🔊 ON";
 
     public int SampleRate
     {
         get => _sampleRate;
         set
         {
-            if (SetProperty(ref _sampleRate, value))
+            int valid = value > 0 ? value : 48000;
+            if (SetProperty(ref _sampleRate, valid))
             {
                 OnPropertyChanged(nameof(LatencyMsText));
+                OnPropertyChanged(nameof(FormatSummaryText));
                 OnChanged?.Invoke();
             }
         }
@@ -198,8 +240,12 @@ public sealed class NodeViewModel : ViewModelBase
         get => _bitDepth;
         set
         {
-            if (SetProperty(ref _bitDepth, value))
+            int valid = (value is 16 or 24 or 32) ? value : 32;
+            if (SetProperty(ref _bitDepth, valid))
+            {
+                OnPropertyChanged(nameof(FormatSummaryText));
                 OnChanged?.Invoke();
+            }
         }
     }
 
@@ -208,9 +254,11 @@ public sealed class NodeViewModel : ViewModelBase
         get => _channels;
         set
         {
-            if (SetProperty(ref _channels, value))
+            int valid = Math.Clamp(value, 1, 32);
+            if (SetProperty(ref _channels, valid))
             {
                 OnPropertyChanged(nameof(ChannelsText));
+                OnPropertyChanged(nameof(FormatSummaryText));
                 OnChanged?.Invoke();
             }
         }
@@ -225,16 +273,29 @@ public sealed class NodeViewModel : ViewModelBase
         _ => $"{_channels}ch"
     };
 
+    public string FormatSummaryText => $"{_sampleRate} Гц | {_bitDepth} бит | {ChannelsText}";
+
     public int BufferFrameSize
     {
         get => _bufferFrameSize;
         set
         {
-            if (SetProperty(ref _bufferFrameSize, value))
+            int valid = Math.Clamp(value, 16, 8192);
+            if (SetProperty(ref _bufferFrameSize, valid))
             {
                 OnPropertyChanged(nameof(LatencyMsText));
                 OnChanged?.Invoke();
             }
+        }
+    }
+
+    public bool ExclusiveMode
+    {
+        get => _exclusiveMode;
+        set
+        {
+            if (SetProperty(ref _exclusiveMode, value))
+                OnChanged?.Invoke();
         }
     }
 
@@ -286,8 +347,6 @@ public sealed class NodeViewModel : ViewModelBase
         set => SetProperty(ref _deviceDisplayName, value ?? string.Empty);
     }
 
-    public const double PeakMeterTrackWidth = 240.0;
-
     public float PeakLevel
     {
         get => _peakLevel;
@@ -305,10 +364,6 @@ public sealed class NodeViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// Real width of the peak indicator bar in DIP (0.0 to 240.0).
-    /// At max signal (>= 1.0) fills 100% of the available track width.
-    /// </summary>
     public double PeakLevelWidth
     {
         get
@@ -320,9 +375,6 @@ public sealed class NodeViewModel : ViewModelBase
         }
     }
 
-    /// <summary>
-    /// Peak level in percent [0.0, 100.0].
-    /// </summary>
     public double PeakLevelWidthPercent
     {
         get
@@ -350,6 +402,12 @@ public sealed class NodeViewModel : ViewModelBase
         _nodeType = nodeType;
         _x = double.IsNaN(x) || double.IsInfinity(x) ? 100 : x;
         _y = double.IsNaN(y) || double.IsInfinity(y) ? 100 : y;
+
+        ToggleMuteCommand = new RelayCommand(() => IsMuted = !IsMuted);
+        ResetVolumeCommand = new RelayCommand(() => Volume = 1.0f);
+        DuplicateNodeCommand = new RelayCommand(() => OnDuplicateRequested?.Invoke(this));
+        DisconnectNodeCommand = new RelayCommand(() => OnDisconnectAllRequested?.Invoke(this));
+        DeleteNodeCommand = new RelayCommand(() => OnDeleteRequested?.Invoke(this));
 
         AvailableDevices.CollectionChanged += OnAvailableDevicesCollectionChanged;
         AvailableCaptureDevices.CollectionChanged += OnAvailableCaptureDevicesCollectionChanged;

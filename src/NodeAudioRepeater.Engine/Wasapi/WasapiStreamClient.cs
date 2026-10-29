@@ -75,8 +75,7 @@ public sealed class WasapiStreamClient : IAudioStreamClient
             _audioClient = new WasapiAudioClient(_mmDevice);
             _audioClient.Initialize(_config, _bufferReadyEvent.SafeWaitHandle.DangerousGetHandle(), waveFormat);
 
-            // Pre-allocate conversion buffer for worst-case buffer frame count
-            int maxFrames = Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2;
+            int maxFrames = Math.Max(Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2, 8192);
             _conversionBuffer = new float[maxFrames * _streamFormat.Channels];
 
             _timerScope?.Dispose();
@@ -175,8 +174,8 @@ public sealed class WasapiStreamClient : IAudioStreamClient
                     break;
                 }
 
-                if (waitResult == 1) break; // Stop signaled
-                if (waitResult == WaitHandle.WaitTimeout) continue; // Timeout: protect against driver freeze
+                if (waitResult == 1) break;
+                if (waitResult == WaitHandle.WaitTimeout) continue;
 
                 while (_isRunning)
                 {
@@ -194,7 +193,12 @@ public sealed class WasapiStreamClient : IAudioStreamClient
                     try
                     {
                         bool isSilent = (bufferFlags & AudioClientBufferFlags.Silent) != 0;
-                        Span<float> span = _conversionBuffer.AsSpan(0, numFramesRead * _streamFormat.Channels);
+                        int requiredFloats = numFramesRead * _streamFormat.Channels;
+                        if (_conversionBuffer == null || _conversionBuffer.Length < requiredFloats)
+                        {
+                            _conversionBuffer = new float[requiredFloats * 2];
+                        }
+                        Span<float> span = _conversionBuffer.AsSpan(0, requiredFloats);
 
                         if (isSilent)
                         {
@@ -222,7 +226,6 @@ public sealed class WasapiStreamClient : IAudioStreamClient
         }
         catch (ObjectDisposedException)
         {
-            // Clean exit if disposed during stream wait
         }
         catch (COMException ex) when (WasapiAudioClient.IsDeviceInvalidated(ex.HResult))
         {
@@ -277,14 +280,19 @@ public sealed class WasapiStreamClient : IAudioStreamClient
             int channels = _streamFormat.Channels;
             bool isExclusive = audioClient.IsExclusive;
 
-            // Pre-fill initial silence before Start() to prevent immediate startup underrun in Exclusive Mode
-            IntPtr initialBuffer = renderClient.GetBuffer(totalBufferFrames);
-            unsafe
+            // In Exclusive Mode, WASAPI requires pre-filling the full buffer before Start().
+            // In Shared Mode, only pre-fill a minimal quantum (e.g. _config.BufferFrameSize) so we don't introduce 20ms of startup lag!
+            int prefillFrames = isExclusive ? totalBufferFrames : Math.Min(_config.BufferFrameSize, totalBufferFrames);
+            if (prefillFrames > 0)
             {
-                int byteCount = totalBufferFrames * _streamFormat.BytesPerFrame;
-                new Span<byte>((void*)initialBuffer, byteCount).Clear();
+                IntPtr initialBuffer = renderClient.GetBuffer(prefillFrames);
+                unsafe
+                {
+                    int byteCount = prefillFrames * _streamFormat.BytesPerFrame;
+                    new Span<byte>((void*)initialBuffer, byteCount).Clear();
+                }
+                renderClient.ReleaseBuffer(prefillFrames, AudioClientBufferFlags.Silent);
             }
-            renderClient.ReleaseBuffer(totalBufferFrames, AudioClientBufferFlags.Silent);
 
             audioClient.Start();
 
@@ -300,13 +308,9 @@ public sealed class WasapiStreamClient : IAudioStreamClient
                     break;
                 }
 
-                if (waitResult == 1) break; // Stop signaled
+                if (waitResult == 1) break;
                 if (waitResult == WaitHandle.WaitTimeout) continue;
 
-                // WASAPI Protocol: Distinguish Exclusive vs Shared Event-Driven mode
-                // In Exclusive Event-Driven mode, the driver expects the entire allocated buffer (totalBufferFrames).
-                // Querying CurrentPadding and requesting partial frames violates the contract and causes AUDCLNT_E_BUFFER_SIZE_ERROR (0x88890018).
-                // In Shared Mode, available space is dynamic (totalBufferFrames - CurrentPadding).
                 int framesToWrite;
                 if (isExclusive)
                 {
@@ -325,7 +329,12 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
                 try
                 {
-                    Span<float> span = _conversionBuffer.AsSpan(0, framesToWrite * channels);
+                    int requiredFloats = framesToWrite * channels;
+                    if (_conversionBuffer == null || _conversionBuffer.Length < requiredFloats)
+                    {
+                        _conversionBuffer = new float[requiredFloats * 2];
+                    }
+                    Span<float> span = _conversionBuffer.AsSpan(0, requiredFloats);
                     span.Clear();
 
                     _callback?.Invoke(span, framesToWrite, channels);
@@ -351,7 +360,6 @@ public sealed class WasapiStreamClient : IAudioStreamClient
         }
         catch (ObjectDisposedException)
         {
-            // Clean exit if disposed during stream wait
         }
         catch (COMException ex) when (WasapiAudioClient.IsDeviceInvalidated(ex.HResult))
         {

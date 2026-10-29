@@ -18,6 +18,8 @@ public sealed class RcuPlanCompiler
 {
     private long _generationCounter;
 
+    public bool EnableXrunProtection { get; set; } = true;
+
     public GraphExecutionPlan Compile(
         AudioRoutingGraphModel graph,
         int bufferFrameSize,
@@ -37,6 +39,10 @@ public sealed class RcuPlanCompiler
             throw new InvalidOperationException(topoResult.ErrorMessage ?? "Graph contains cycles.");
         }
 
+        int safeBufferFrames = Math.Clamp(bufferFrameSize > 0 ? bufferFrameSize : 128, 16, 8192);
+        // Ensure scratch pool can handle both the configured quantum and large WASAPI Shared Mode callbacks (up to 4096 frames)
+        int maxScratchFramesPerBuffer = Math.Max(safeBufferFrames * 4, 4096);
+
         long generation = Interlocked.Increment(ref _generationCounter);
         var steps = new List<IGraphExecutionStep>();
         var ownedDisposables = new List<IDisposable>();
@@ -52,7 +58,8 @@ public sealed class RcuPlanCompiler
         // 1. Compile Input Capture Nodes
         foreach (var node in topoResult.OrderedNodes.OfType<InputDeviceNode>())
         {
-            int requiredCapCapacity = bufferFrameSize * node.DeviceFormat.Channels * 8;
+            // Ensure ring buffer is large enough for WASAPI Shared Mode bursts (at least 8192 frames per channel)
+            int requiredCapCapacity = Math.Max(safeBufferFrames * 16, 8192) * node.DeviceFormat.Channels;
             var prevCapBuffer = previousPlan?.GetCaptureBuffer(node.Id);
             var ringBuffer = (prevCapBuffer != null && prevCapBuffer.Capacity >= requiredCapCapacity)
                 ? prevCapBuffer
@@ -63,7 +70,11 @@ public sealed class RcuPlanCompiler
             int captureSlot = currentSlot++;
             nodeOutputSlots[node.Id] = captureSlot;
 
-            steps.Add(new CaptureStep(node.Name, ringBuffer, captureSlot, node.DeviceFormat.Channels));
+            var captureStep = new CaptureStep(node.Name, ringBuffer, captureSlot, node.DeviceFormat.Channels)
+            {
+                EnableXrunProtection = EnableXrunProtection
+            };
+            steps.Add(captureStep);
 
             // Per-node volume controller
             var volController = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, node.DeviceFormat.SampleRate, previousPlan);
@@ -132,7 +143,16 @@ public sealed class RcuPlanCompiler
                     resamplers[link.Id] = resampler;
                     ownedDisposables.Add((IDisposable)resampler);
 
-                    steps.Add(new ResampleStep(link.Id, resampler, null, processedSlot, resampleOutSlot, sourceFormat.Channels));
+                    IWatermarkController? watermark = null;
+                    if (EnableXrunProtection)
+                    {
+                        double nominalRatio = (double)sourceFormat.SampleRate / nodeSampleRate;
+                        watermark = new WatermarkController(new WatermarkConfig(
+                            BufferCapacityFrames: Math.Max(safeBufferFrames * 16, 8192),
+                            NominalRatio: nominalRatio));
+                    }
+
+                    steps.Add(new ResampleStep(link.Id, resampler, watermark, processedSlot, resampleOutSlot, sourceFormat.Channels));
                     processedSlot = resampleOutSlot;
                 }
 
@@ -162,6 +182,12 @@ public sealed class RcuPlanCompiler
                 isFirstSource = false;
             }
 
+            // If a node has no incoming links, ensure its mix slot is cleared to silence
+            if (isFirstSource)
+            {
+                steps.Add(new ClearSlotStep(node.Name, targetMixSlot, nodeChannels));
+            }
+
             // Step E: Node Master Bus Volume & Limiter
             var nodeVolume = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, nodeSampleRate, previousPlan);
             volumeControllers[node.Id] = nodeVolume;
@@ -179,7 +205,7 @@ public sealed class RcuPlanCompiler
             // Step F: Output Device Render Step
             if (node is OutputDeviceNode outDevice)
             {
-                int requiredRenCapacity = bufferFrameSize * outDevice.DeviceFormat.Channels * 8;
+                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, 8192) * outDevice.DeviceFormat.Channels;
                 var prevRenBuffer = previousPlan?.GetRenderBuffer(outDevice.Id);
                 var renderRingBuffer = (prevRenBuffer != null && prevRenBuffer.Capacity >= requiredRenCapacity)
                     ? prevRenBuffer
@@ -190,12 +216,12 @@ public sealed class RcuPlanCompiler
             }
         }
 
-        // Allocate scratch memory pool sized to maximum slots required
-        var pool = new AudioScratchBufferPool(Math.Max(currentSlot, 4), bufferFrameSize, maxChannelsPerSlot: 8);
+        // Allocate scratch memory pool sized to maximum slots and safe frame quantum
+        var pool = new AudioScratchBufferPool(Math.Max(currentSlot, 4), maxScratchFramesPerBuffer, maxChannelsPerSlot: 8);
 
         return new GraphExecutionPlan(
             generation,
-            bufferFrameSize,
+            maxScratchFramesPerBuffer,
             steps.ToArray(),
             pool,
             volumeControllers,
@@ -204,6 +230,25 @@ public sealed class RcuPlanCompiler
             ownedDisposables,
             resamplers,
             nodeVolumeSteps);
+    }
+
+    private sealed class ClearSlotStep : IGraphExecutionStep
+    {
+        private readonly int _slot;
+        private readonly int _channels;
+        public string StepName { get; }
+
+        public ClearSlotStep(string nodeName, int slot, int channels)
+        {
+            StepName = $"Clear:{nodeName}";
+            _slot = slot;
+            _channels = channels;
+        }
+
+        public void Execute(GraphExecutionContext context)
+        {
+            context.Pool.ClearSlot(_slot, context.FrameCount * _channels);
+        }
     }
 
     private static IVolumeController ResolveVolumeController(

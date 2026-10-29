@@ -50,7 +50,8 @@ public sealed class RouteRowViewModel : ViewModelBase
         get => _volume;
         set
         {
-            float clamped = Math.Clamp(value, 0.0f, 2.0f);
+            float safe = float.IsNaN(value) ? 0f : value;
+            float clamped = Math.Clamp(safe, 0.0f, 2.0f);
             if (SetProperty(ref _volume, clamped))
             {
                 OnPropertyChanged(nameof(VolumePercentText));
@@ -78,19 +79,34 @@ public sealed class RouteRowViewModel : ViewModelBase
     public int SampleRate
     {
         get => _sampleRate;
-        set => SetProperty(ref _sampleRate, value);
+        set
+        {
+            if (SetProperty(ref _sampleRate, value))
+            {
+                OnPropertyChanged(nameof(FormatText));
+                OnPropertyChanged(nameof(LatencyText));
+            }
+        }
     }
 
     public int BitDepth
     {
         get => _bitDepth;
-        set => SetProperty(ref _bitDepth, value);
+        set
+        {
+            if (SetProperty(ref _bitDepth, value))
+                OnPropertyChanged(nameof(FormatText));
+        }
     }
 
     public int Channels
     {
         get => _channels;
-        set => SetProperty(ref _channels, value);
+        set
+        {
+            if (SetProperty(ref _channels, value))
+                OnPropertyChanged(nameof(FormatText));
+        }
     }
 
     public string FormatText => $"{_sampleRate / 1000.0:0.#} kHz / {_bitDepth}-bit / {(_channels == 1 ? "Mono" : _channels == 2 ? "Stereo" : $"{_channels}ch")}";
@@ -107,12 +123,16 @@ public sealed class RouteRowViewModel : ViewModelBase
         }
     }
 
-    public string LatencyText => $"{((double)_bufferFrames / _sampleRate * 1000.0):0.0} ms ({_bufferFrames}f)";
+    public string LatencyText => $"{((double)_bufferFrames / Math.Max(1, _sampleRate) * 1000.0):0.0} ms ({_bufferFrames}f)";
 
     public QualityMode QualityMode
     {
         get => _qualityMode;
-        set => SetProperty(ref _qualityMode, value);
+        set
+        {
+            if (SetProperty(ref _qualityMode, value))
+                OnPropertyChanged(nameof(QualityModeText));
+        }
     }
 
     public string QualityModeText => _qualityMode switch
@@ -124,6 +144,8 @@ public sealed class RouteRowViewModel : ViewModelBase
 
     public string StatusText => _isMuted ? "Мутирован" : _volume <= 0.001f ? "0% Громкости" : "Активен";
 
+    public RelayCommand ToggleMuteCommand { get; }
+    public RelayCommand ResetVolumeCommand { get; }
     public RelayCommand DeleteCommand { get; }
 
     public RouteRowViewModel(string connectionId, string sourceId, string sourceName, string targetId, string targetName)
@@ -134,6 +156,8 @@ public sealed class RouteRowViewModel : ViewModelBase
         _targetNodeId = targetId;
         _targetName = targetName;
 
+        ToggleMuteCommand = new RelayCommand(() => IsMuted = !IsMuted);
+        ResetVolumeCommand = new RelayCommand(() => Volume = 1.0f);
         DeleteCommand = new RelayCommand(() => OnDeleteRequested?.Invoke(this));
     }
 }

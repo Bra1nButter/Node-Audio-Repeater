@@ -12,6 +12,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 /// <summary>
 /// Orchestrates capture devices, execution plan processing, and render devices.
 /// Bridges physical/virtual WASAPI streaming endpoints with lock-free RCU execution plans.
+/// Features chunked quantum execution and active overrun/underrun protection for 64/128-sample low-latency buffers.
 /// </summary>
 public sealed class AudioGraphEngine : IDisposable
 {
@@ -26,6 +27,9 @@ public sealed class AudioGraphEngine : IDisposable
     private int _bufferFrameSize = 128;
     private volatile string? _masterClockNodeId;
     private volatile bool _isRunning;
+    private bool _enableXrunProtection = true;
+    private float _lastRenderSampleL;
+    private float _lastRenderSampleR;
     private bool _disposed;
 
     public bool IsRunning => _isRunning;
@@ -33,6 +37,16 @@ public sealed class AudioGraphEngine : IDisposable
     public GraphExecutionPlan? ActivePlan => _coordinator.ActivePlan;
     public AudioRoutingGraphModel? Graph => _graph;
     public IReadOnlyDictionary<string, IAudioStreamClient> ActiveClients => _activeClients;
+
+    public bool EnableXrunProtection
+    {
+        get => _enableXrunProtection;
+        set
+        {
+            _enableXrunProtection = value;
+            _compiler.EnableXrunProtection = value;
+        }
+    }
 
     public AudioGraphEngine(
         Func<AudioDeviceInfo, AudioStreamConfig, IAudioStreamClient>? clientFactory = null,
@@ -61,6 +75,7 @@ public sealed class AudioGraphEngine : IDisposable
         {
             _bufferFrameSize = bufferFrameSize > 0 ? bufferFrameSize : 128;
             _graph = graph;
+            _compiler.EnableXrunProtection = _enableXrunProtection;
 
             var newPlan = _compiler.Compile(_graph, _bufferFrameSize, _coordinator.ActivePlan);
             _coordinator.SwapPlan(newPlan);
@@ -133,14 +148,24 @@ public sealed class AudioGraphEngine : IDisposable
 
     /// <summary>
     /// Manually triggers processing of an audio block (used in master-clock or test scenarios).
+    /// Automatically chunks blocks larger than MaxFramesPerBuffer to prevent scratch buffer overflow.
     /// </summary>
     public void ProcessAudioBlock(int frameCount, float deltaSeconds = 0.001f)
     {
-        _coordinator.ExecuteAudioBlock(frameCount, deltaSeconds);
+        var plan = _coordinator.ActivePlan;
+        int maxQuantum = plan?.MaxFramesPerBuffer ?? Math.Max(_bufferFrameSize * 4, 4096);
+        int remaining = frameCount;
+        while (remaining > 0)
+        {
+            int chunk = Math.Min(remaining, maxQuantum);
+            _coordinator.ExecuteAudioBlock(chunk, deltaSeconds);
+            remaining -= chunk;
+        }
     }
 
     /// <summary>
     /// Callback attached to capture endpoints. Writes input frames into the capture ring buffer.
+    /// Includes overrun protection when the buffer approaches saturation or when no render clock is active.
     /// Zero GC allocations.
     /// </summary>
     public void HandleCaptureCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount)
@@ -149,11 +174,36 @@ public sealed class AudioGraphEngine : IDisposable
         if (plan == null) return;
 
         var ringBuffer = plan.GetCaptureBuffer(nodeId);
-        ringBuffer?.Write(buffer);
+        if (ringBuffer == null) return;
+
+        // Overrun protection: if capture buffer does not have enough free space for incoming block
+        // (e.g., render device hasn't started pulling yet or clock skew accumulated), discard oldest frames
+        // so the capture write succeeds cleanly without incrementing OverrunCount or dropping new audio.
+        if (_enableXrunProtection)
+        {
+            int freeFloats = ringBuffer.Capacity - ringBuffer.Count;
+            if (freeFloats < buffer.Length)
+            {
+                int targetDrain = Math.Max(buffer.Length * 2, ringBuffer.Capacity / 4);
+                int alignedDrain = (targetDrain / Math.Max(1, channelCount)) * Math.Max(1, channelCount);
+                ringBuffer.DiscardOldest(alignedDrain);
+            }
+
+            // If no master render clock node exists in the graph, execute the plan on capture clock so meters and mixers work
+            if (_masterClockNodeId == null)
+            {
+                ringBuffer.Write(buffer);
+                ProcessAudioBlock(frameCount);
+                return;
+            }
+        }
+
+        ringBuffer.Write(buffer);
     }
 
     /// <summary>
     /// Callback attached to render endpoints. Pulls frames from the render ring buffer.
+    /// Executes graph in safe quantum chunks to support 64/128-frame configurations under any hardware period.
     /// Zero GC allocations.
     /// </summary>
     public void HandleRenderCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount)
@@ -165,25 +215,78 @@ public sealed class AudioGraphEngine : IDisposable
             return;
         }
 
-        // If no master clock node has been designated yet, the first render node claiming it becomes master
         if (_masterClockNodeId == null)
         {
             Interlocked.CompareExchange(ref _masterClockNodeId, nodeId, null);
         }
 
-        // Trigger master graph processing ONLY if this render node drives the clock
+        var ringBuffer = plan.GetRenderBuffer(nodeId);
+
         if (string.Equals(nodeId, _masterClockNodeId, StringComparison.OrdinalIgnoreCase))
         {
-            _coordinator.ExecuteAudioBlock(frameCount);
+            // Execute enough quantum blocks to satisfy the requested frameCount
+            int maxQuantum = Math.Min(_bufferFrameSize > 0 ? _bufferFrameSize : 128, plan.MaxFramesPerBuffer);
+            if (maxQuantum <= 0) maxQuantum = 128;
+
+            int neededFloats = frameCount * channelCount;
+            int safetyIterations = 0;
+            int maxIterations = Math.Max(16, (frameCount / maxQuantum) + 4);
+
+            if (ringBuffer != null)
+            {
+                // If ringBuffer doesn't yet have enough samples for this render callback, run quantum blocks
+                while (ringBuffer.Count < neededFloats && safetyIterations < maxIterations)
+                {
+                    int deficitFrames = (neededFloats - ringBuffer.Count + channelCount - 1) / Math.Max(1, channelCount);
+                    int stepFrames = Math.Clamp(deficitFrames, 1, plan.MaxFramesPerBuffer);
+                    _coordinator.ExecuteAudioBlock(stepFrames);
+                    safetyIterations++;
+                    if (stepFrames >= deficitFrames) break;
+                }
+            }
+            else
+            {
+                ProcessAudioBlock(frameCount);
+            }
         }
 
-        var ringBuffer = plan.GetRenderBuffer(nodeId);
         if (ringBuffer != null)
         {
             int read = ringBuffer.Read(buffer);
+            if (read > 0 && channelCount >= 1)
+            {
+                int lastFrameIdx = ((read / channelCount) - 1) * channelCount;
+                if (lastFrameIdx >= 0)
+                {
+                    _lastRenderSampleL = buffer[lastFrameIdx];
+                    _lastRenderSampleR = channelCount > 1 ? buffer[lastFrameIdx + 1] : _lastRenderSampleL;
+                }
+            }
+
             if (read < buffer.Length)
             {
-                buffer.Slice(read).Clear(); // Silence pad on underrun
+                if (_enableXrunProtection)
+                {
+                    // Smooth exponential fade-out on underrun tail to prevent audible clicks
+                    int startFrame = read / Math.Max(1, channelCount);
+                    for (int f = startFrame; f < frameCount; f++)
+                    {
+                        _lastRenderSampleL *= 0.85f;
+                        _lastRenderSampleR *= 0.85f;
+                        if (MathF.Abs(_lastRenderSampleL) < 1e-5f) _lastRenderSampleL = 0f;
+                        if (MathF.Abs(_lastRenderSampleR) < 1e-5f) _lastRenderSampleR = 0f;
+
+                        int baseIdx = f * channelCount;
+                        for (int ch = 0; ch < channelCount; ch++)
+                        {
+                            buffer[baseIdx + ch] = (ch == 0) ? _lastRenderSampleL : (ch == 1 ? _lastRenderSampleR : 0f);
+                        }
+                    }
+                }
+                else
+                {
+                    buffer.Slice(read).Clear();
+                }
             }
         }
         else
@@ -194,8 +297,6 @@ public sealed class AudioGraphEngine : IDisposable
 
     /// <summary>
     /// Synchronizes running WASAPI stream clients with the active graph nodes.
-    /// Detects DeviceId, DeviceFormat, or StreamConfig changes on existing nodes and recreates
-    /// mismatched stream clients dynamically without stopping unrelated routes.
     /// </summary>
     public void SynchronizeStreamClients()
     {

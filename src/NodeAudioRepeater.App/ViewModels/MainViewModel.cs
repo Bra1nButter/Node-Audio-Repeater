@@ -26,16 +26,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const double MaxZoom = 2.0;
     public const double DefaultZoom = 1.0;
     public const double ZoomStep = 0.1;
+    public const double LogicalCanvasWidth = 2600.0;
+    public const double LogicalCanvasHeight = 2000.0;
+    public const double MinimapScale = 0.08;
 
     private readonly DesktopAudioService _audioService;
     private readonly bool _ownsAudioService;
     private readonly StringDslService _dslService;
     private readonly PresetManager _presetManager;
+    private readonly AppSettingsService _settingsService;
     private readonly DispatcherTimer _meterTimer;
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
     private bool _isRunning;
-    private int _masterBufferFrameSize = 64; // Default ultra-low-latency 64 frames (~1.3ms @ 48kHz)
+    private int _masterBufferFrameSize = 64;
     private double _measuredLatencyMs = 1.33;
     private int _sampleRate = 48000;
     private long _underruns;
@@ -47,9 +51,25 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool _isInteractiveDragging;
     private bool _disposed;
 
+    // Canvas & Minimap state
     private double _canvasScale = DefaultZoom;
     private double _canvasTranslateX;
     private double _canvasTranslateY;
+    private double _viewportWidth = 1200.0;
+    private double _viewportHeight = 700.0;
+    private bool _showMinimap = true;
+
+    // App Settings Modal state
+    private bool _isSettingsOpen;
+    private bool _autoStartWithWindows;
+    private bool _autoStartEngineOnLaunch;
+    private bool _startMinimized;
+    private bool _enableXrunProtection = true;
+    private bool _enableExclusiveModeByDefault;
+
+    // Table Route Creator state
+    private NodeViewModel? _selectedNewRouteSource;
+    private NodeViewModel? _selectedNewRouteTarget;
 
     private NodePinViewModel? _pendingConnectionSource;
 
@@ -60,6 +80,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public ObservableCollection<AudioDeviceInfo> AvailableRenderDevices { get; } = [];
 
     public DesktopAudioService AudioService => _audioService;
+    public AppSettingsService SettingsService => _settingsService;
     public PresetDeviceResolutionReport? LastDeviceResolutionReport { get; private set; }
 
     public static int[] AvailableBufferSizes => [64, 128, 256, 512, 1024];
@@ -106,6 +127,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(ZoomPercentage));
                 OnPropertyChanged(nameof(ZoomPercentText));
                 OnPropertyChanged(nameof(ZoomDisplayText));
+                NotifyMinimapViewportChanged();
             }
         }
     }
@@ -146,6 +168,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(PanX));
                 OnPropertyChanged(nameof(TranslateX));
                 OnPropertyChanged(nameof(CanvasOffsetX));
+                NotifyMinimapViewportChanged();
             }
         }
     }
@@ -181,6 +204,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(PanY));
                 OnPropertyChanged(nameof(TranslateY));
                 OnPropertyChanged(nameof(CanvasOffsetY));
+                NotifyMinimapViewportChanged();
             }
         }
     }
@@ -201,6 +225,156 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         get => _canvasTranslateY;
         set => CanvasTranslateY = value;
+    }
+
+    public double ViewportWidth
+    {
+        get => _viewportWidth;
+        set
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || value <= 0) return;
+            if (SetProperty(ref _viewportWidth, value))
+                NotifyMinimapViewportChanged();
+        }
+    }
+
+    public double ViewportHeight
+    {
+        get => _viewportHeight;
+        set
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || value <= 0) return;
+            if (SetProperty(ref _viewportHeight, value))
+                NotifyMinimapViewportChanged();
+        }
+    }
+
+    public double MinimapCanvasWidth => LogicalCanvasWidth * MinimapScale;
+    public double MinimapCanvasHeight => LogicalCanvasHeight * MinimapScale;
+
+    public double MinimapViewportLeft
+    {
+        get
+        {
+            double logicalLeft = -_canvasTranslateX / Math.Max(0.1, _canvasScale);
+            return Math.Clamp(logicalLeft * MinimapScale, 0, MinimapCanvasWidth - 10);
+        }
+    }
+
+    public double MinimapViewportTop
+    {
+        get
+        {
+            double logicalTop = -_canvasTranslateY / Math.Max(0.1, _canvasScale);
+            return Math.Clamp(logicalTop * MinimapScale, 0, MinimapCanvasHeight - 10);
+        }
+    }
+
+    public double MinimapViewportWidth
+    {
+        get
+        {
+            double logicalW = _viewportWidth / Math.Max(0.1, _canvasScale);
+            return Math.Clamp(logicalW * MinimapScale, 16, MinimapCanvasWidth);
+        }
+    }
+
+    public double MinimapViewportHeight
+    {
+        get
+        {
+            double logicalH = _viewportHeight / Math.Max(0.1, _canvasScale);
+            return Math.Clamp(logicalH * MinimapScale, 12, MinimapCanvasHeight);
+        }
+    }
+
+    public bool ShowMinimap
+    {
+        get => _showMinimap;
+        set => SetProperty(ref _showMinimap, value);
+    }
+
+    // Settings properties
+    public bool IsSettingsOpen
+    {
+        get => _isSettingsOpen;
+        set => SetProperty(ref _isSettingsOpen, value);
+    }
+
+    public bool AutoStartWithWindows
+    {
+        get => _autoStartWithWindows;
+        set
+        {
+            if (SetProperty(ref _autoStartWithWindows, value))
+            {
+                _settingsService.SetWindowsAutoStart(value);
+                SaveAppSettings();
+            }
+        }
+    }
+
+    public bool AutoStartEngineOnLaunch
+    {
+        get => _autoStartEngineOnLaunch;
+        set
+        {
+            if (SetProperty(ref _autoStartEngineOnLaunch, value))
+                SaveAppSettings();
+        }
+    }
+
+    public bool StartMinimized
+    {
+        get => _startMinimized;
+        set
+        {
+            if (SetProperty(ref _startMinimized, value))
+                SaveAppSettings();
+        }
+    }
+
+    public bool EnableXrunProtection
+    {
+        get => _enableXrunProtection;
+        set
+        {
+            if (SetProperty(ref _enableXrunProtection, value))
+            {
+                _audioService.EnableXrunProtection = value;
+                ApplyGraphToEngine();
+                SaveAppSettings();
+            }
+        }
+    }
+
+    public bool EnableExclusiveModeByDefault
+    {
+        get => _enableExclusiveModeByDefault;
+        set
+        {
+            if (SetProperty(ref _enableExclusiveModeByDefault, value))
+            {
+                foreach (var n in Nodes.Where(n => n.IsDeviceNode))
+                {
+                    n.ExclusiveMode = value;
+                }
+                ApplyGraphToEngine();
+                SaveAppSettings();
+            }
+        }
+    }
+
+    public NodeViewModel? SelectedNewRouteSource
+    {
+        get => _selectedNewRouteSource;
+        set => SetProperty(ref _selectedNewRouteSource, value);
+    }
+
+    public NodeViewModel? SelectedNewRouteTarget
+    {
+        get => _selectedNewRouteTarget;
+        set => SetProperty(ref _selectedNewRouteTarget, value);
     }
 
     public bool IsRunning
@@ -227,7 +401,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             int clamped = Math.Clamp(value, 16, 4096);
             if (SetProperty(ref _masterBufferFrameSize, clamped))
             {
+                _isSyncing = true;
+                try
+                {
+                    foreach (var n in Nodes)
+                    {
+                        n.BufferFrameSize = clamped;
+                    }
+                }
+                finally
+                {
+                    _isSyncing = false;
+                }
                 UpdateLatencyDisplay();
+                SyncGraphToDslAndTable();
                 ApplyGraphToEngine();
             }
         }
@@ -309,14 +496,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public RelayCommand ZoomOutCommand { get; }
     public RelayCommand ResetZoomCommand { get; }
     public RelayCommand ResetViewCommand => ResetZoomCommand;
+    public RelayCommand PopulateAllSystemDevicesCommand { get; }
+    public RelayCommand AutoLayoutCommand { get; }
+    public RelayCommand AddRouteFromTableCommand { get; }
+    public RelayCommand OpenSettingsCommand { get; }
+    public RelayCommand CloseSettingsCommand { get; }
+    public RelayCommand SaveSettingsCommand { get; }
+    public RelayCommand ToggleMinimapCommand { get; }
+    public RelayCommand ResetXrunCountersCommand { get; }
 
     public MainViewModel(
         DesktopAudioService? audioService = null,
-        StringDslService? dslService = null)
+        StringDslService? dslService = null,
+        AppSettingsService? settingsService = null)
     {
         _ownsAudioService = audioService == null;
         _audioService = audioService ?? new DesktopAudioService();
         _dslService = dslService ?? new StringDslService();
+        _settingsService = settingsService ?? new AppSettingsService();
         _presetManager = new PresetManager(_audioService.DeviceEnumerator);
 
         TogglePlaybackCommand = new RelayCommand(TogglePlayback);
@@ -347,18 +544,82 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ZoomInCommand = new RelayCommand(ZoomIn);
         ZoomOutCommand = new RelayCommand(ZoomOut);
         ResetZoomCommand = new RelayCommand(ResetZoom);
+        PopulateAllSystemDevicesCommand = new RelayCommand(PopulateAllSystemDevices);
+        AutoLayoutCommand = new RelayCommand(AutoLayoutNodes);
+        AddRouteFromTableCommand = new RelayCommand(AddRouteFromTable);
+        OpenSettingsCommand = new RelayCommand(() => IsSettingsOpen = true);
+        CloseSettingsCommand = new RelayCommand(() => IsSettingsOpen = false);
+        SaveSettingsCommand = new RelayCommand(() =>
+        {
+            SaveAppSettings();
+            IsSettingsOpen = false;
+            StatusMessage = "Настройки приложения сохранены.";
+        });
+        ToggleMinimapCommand = new RelayCommand(() => ShowMinimap = !ShowMinimap);
+        ResetXrunCountersCommand = new RelayCommand(() =>
+        {
+            _audioService.ResetXrunCounters();
+            Underruns = 0;
+            Overruns = 0;
+            StatusMessage = "Счетчики переполнений и опустошений сброшены.";
+        });
 
+        LoadAppSettings();
         SubscribeToDeviceEvents();
         RefreshDevices();
         LoadDefaultTemplate();
 
-        // 30 FPS meter timer for smooth VU feedback and statistics
         _meterTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(33)
         };
         _meterTimer.Tick += OnMeterTick;
         _meterTimer.Start();
+    }
+
+    private void LoadAppSettings()
+    {
+        var s = _settingsService.Load();
+        _autoStartWithWindows = s.AutoStartWithWindows;
+        _autoStartEngineOnLaunch = s.AutoStartEngineOnLaunch;
+        _startMinimized = s.StartMinimized;
+        _enableXrunProtection = s.EnableXrunProtection;
+        _enableExclusiveModeByDefault = s.EnableExclusiveModeByDefault;
+        _showMinimap = s.ShowMinimap;
+        _audioService.EnableXrunProtection = _enableXrunProtection;
+    }
+
+    public void SaveAppSettings()
+    {
+        var model = new AppSettingsModel
+        {
+            AutoStartWithWindows = _autoStartWithWindows,
+            AutoStartEngineOnLaunch = _autoStartEngineOnLaunch,
+            StartMinimized = _startMinimized,
+            DefaultBufferFrameSize = _masterBufferFrameSize,
+            EnableXrunProtection = _enableXrunProtection,
+            EnableExclusiveModeByDefault = _enableExclusiveModeByDefault,
+            ShowMinimap = _showMinimap
+        };
+        _settingsService.Save(model);
+    }
+
+    private void NotifyMinimapViewportChanged()
+    {
+        OnPropertyChanged(nameof(MinimapViewportLeft));
+        OnPropertyChanged(nameof(MinimapViewportTop));
+        OnPropertyChanged(nameof(MinimapViewportWidth));
+        OnPropertyChanged(nameof(MinimapViewportHeight));
+    }
+
+    public void CenterViewportOnMinimapPoint(double minimapX, double minimapY)
+    {
+        double logicalX = minimapX / MinimapScale;
+        double logicalY = minimapY / MinimapScale;
+        double targetTranslateX = (_viewportWidth * 0.5) - (logicalX * _canvasScale);
+        double targetTranslateY = (_viewportHeight * 0.5) - (logicalY * _canvasScale);
+        CanvasTranslateX = targetTranslateX;
+        CanvasTranslateY = targetTranslateY;
     }
 
     private void SubscribeToDeviceEvents()
@@ -405,7 +666,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             catch
             {
-                // Ignore if application is shutting down
             }
         }
         else
@@ -427,6 +687,267 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         foreach (var node in Nodes)
         {
             node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
+        }
+    }
+
+    /// <summary>
+    /// Discovers and displays all active capture and render devices in the system on the graph and table.
+    /// Ensures a central repeater/mixer exists and arranges all nodes cleanly.
+    /// </summary>
+    public void PopulateAllSystemDevices()
+    {
+        RefreshDevices();
+
+        _isSyncing = true;
+        int addedInputs = 0;
+        int addedOutputs = 0;
+
+        try
+        {
+            foreach (var capDev in AvailableCaptureDevices)
+            {
+                bool exists = Nodes.Any(n => n.IsInputDevice && string.Equals(n.DeviceId, capDev.Id, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
+                {
+                    int idx = Nodes.Count(n => n.IsInputDevice) + 1;
+                    string id = $"in-sys-{idx}";
+                    while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+                        id = $"in-sys-{++idx}";
+
+                    var inNode = new NodeViewModel(id, capDev.Name, AudioNodeType.InputDevice, 60, 60 + ((idx - 1) * 210))
+                    {
+                        DeviceId = capDev.Id,
+                        DeviceDisplayName = capDev.Name,
+                        BufferFrameSize = _masterBufferFrameSize,
+                        SampleRate = capDev.DefaultFormat.SampleRate,
+                        BitDepth = capDev.DefaultFormat.BitDepth,
+                        Channels = capDev.DefaultFormat.Channels,
+                        ExclusiveMode = _enableExclusiveModeByDefault,
+                        Volume = 1.0f
+                    };
+                    AddNodeInternal(inNode);
+                    addedInputs++;
+                }
+            }
+
+            if (!Nodes.Any(n => n.IsMixerNode))
+            {
+                var mixer = new NodeViewModel("repeater-main", "Центральный Повторитель", AudioNodeType.Mixer, 440, 160)
+                {
+                    BufferFrameSize = _masterBufferFrameSize,
+                    SampleRate = 48000,
+                    BitDepth = 32,
+                    Channels = 2,
+                    QualityMode = QualityMode.AutoBestSource,
+                    EnableLimiter = true,
+                    Volume = 1.0f
+                };
+                AddNodeInternal(mixer);
+            }
+
+            foreach (var renDev in AvailableRenderDevices)
+            {
+                bool exists = Nodes.Any(n => n.IsOutputDevice && string.Equals(n.DeviceId, renDev.Id, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
+                {
+                    int idx = Nodes.Count(n => n.IsOutputDevice) + 1;
+                    string id = $"out-sys-{idx}";
+                    while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+                        id = $"out-sys-{++idx}";
+
+                    var outNode = new NodeViewModel(id, renDev.Name, AudioNodeType.OutputDevice, 820, 60 + ((idx - 1) * 210))
+                    {
+                        DeviceId = renDev.Id,
+                        DeviceDisplayName = renDev.Name,
+                        BufferFrameSize = _masterBufferFrameSize,
+                        SampleRate = renDev.DefaultFormat.SampleRate,
+                        BitDepth = renDev.DefaultFormat.BitDepth,
+                        Channels = renDev.DefaultFormat.Channels,
+                        ExclusiveMode = _enableExclusiveModeByDefault,
+                        Volume = 1.0f
+                    };
+                    AddNodeInternal(outNode);
+                    addedOutputs++;
+                }
+            }
+
+            AutoLayoutNodesCore();
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        UpdateDefaultRouteSelections();
+        SyncGraphToDslAndTable();
+        ApplyGraphToEngine();
+        StatusMessage = $"Отображены все аудиоустройства системы: входов {Nodes.Count(n => n.IsInputDevice)} (+{addedInputs}), выходов {Nodes.Count(n => n.IsOutputDevice)} (+{addedOutputs}).";
+    }
+
+    public void AutoLayoutNodes()
+    {
+        _isSyncing = true;
+        try
+        {
+            AutoLayoutNodesCore();
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        SyncGraphToDslAndTable();
+        StatusMessage = "Узлы автоматически выровнены по колонкам.";
+    }
+
+    private void AutoLayoutNodesCore()
+    {
+        var inputs = Nodes.Where(n => n.IsInputDevice).ToList();
+        var mixers = Nodes.Where(n => n.IsMixerNode).ToList();
+        var outputs = Nodes.Where(n => n.IsOutputDevice).ToList();
+
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            inputs[i].X = 60;
+            inputs[i].Y = 60 + (i * 220);
+        }
+
+        for (int i = 0; i < mixers.Count; i++)
+        {
+            mixers[i].X = 430;
+            mixers[i].Y = 100 + (i * 220);
+        }
+
+        for (int i = 0; i < outputs.Count; i++)
+        {
+            outputs[i].X = 800;
+            outputs[i].Y = 60 + (i * 220);
+        }
+
+        foreach (var conn in Connections)
+        {
+            conn.UpdatePositions();
+        }
+    }
+
+    public NodeViewModel DuplicateNode(NodeViewModel source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        int suffix = Nodes.Count + 1;
+        string newId = $"{source.Id}-copy-{suffix}";
+        while (Nodes.Any(n => string.Equals(n.Id, newId, StringComparison.OrdinalIgnoreCase)))
+        {
+            newId = $"{source.Id}-copy-{++suffix}";
+        }
+
+        var copy = new NodeViewModel(newId, $"{source.Name} (Копия)", source.NodeType, source.X + 40, source.Y + 40)
+        {
+            DeviceId = source.DeviceId,
+            DeviceDisplayName = source.DeviceDisplayName,
+            SampleRate = source.SampleRate,
+            BitDepth = source.BitDepth,
+            Channels = source.Channels,
+            BufferFrameSize = source.BufferFrameSize,
+            ExclusiveMode = source.ExclusiveMode,
+            QualityMode = source.QualityMode,
+            EnableLimiter = source.EnableLimiter,
+            Volume = source.Volume,
+            IsMuted = source.IsMuted
+        };
+
+        AddNodeInternal(copy);
+        SyncGraphToDslAndTable();
+        ApplyGraphToEngine();
+        StatusMessage = $"Создана копия узла '{source.Name}'.";
+        return copy;
+    }
+
+    public void DisconnectAllNodeLinks(NodeViewModel node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+
+        var attached = Connections
+            .Where(c => c.SourcePin.OwnerNode == node || c.TargetPin.OwnerNode == node)
+            .ToList();
+
+        foreach (var conn in attached)
+        {
+            conn.SourcePin.IsConnected = false;
+            conn.TargetPin.IsConnected = false;
+            Connections.Remove(conn);
+        }
+
+        OnPropertyChanged(nameof(ActiveRoutesCount));
+        OnGraphModified();
+        StatusMessage = $"Все связи узла '{node.Name}' отключены ({attached.Count}).";
+    }
+
+    public void RemoveNode(NodeViewModel node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+
+        var attached = Connections
+            .Where(c => c.SourcePin.OwnerNode == node || c.TargetPin.OwnerNode == node)
+            .ToList();
+
+        foreach (var conn in attached)
+        {
+            conn.SourcePin.IsConnected = false;
+            conn.TargetPin.IsConnected = false;
+            Connections.Remove(conn);
+        }
+
+        Nodes.Remove(node);
+        UpdateDefaultRouteSelections();
+        OnPropertyChanged(nameof(ActiveRoutesCount));
+        OnGraphModified();
+        StatusMessage = $"Узел '{node.Name}' удален.";
+    }
+
+    public void AddRouteFromTable()
+    {
+        if (SelectedNewRouteSource == null || SelectedNewRouteTarget == null)
+        {
+            StatusMessage = "Выберите узел-источник и узел-назначение для создания маршрута.";
+            return;
+        }
+
+        var outPin = SelectedNewRouteSource.OutputPins.FirstOrDefault();
+        var inPin = SelectedNewRouteTarget.InputPins.FirstOrDefault();
+
+        if (outPin == null)
+        {
+            StatusMessage = $"Узел '{SelectedNewRouteSource.Name}' не имеет выходных портов.";
+            return;
+        }
+
+        if (inPin == null)
+        {
+            StatusMessage = $"Узел '{SelectedNewRouteTarget.Name}' не имеет входных портов.";
+            return;
+        }
+
+        if (ConnectPins(outPin, inPin))
+        {
+            StatusMessage = $"Маршрут добавлен: {SelectedNewRouteSource.Name} -> {SelectedNewRouteTarget.Name}";
+        }
+        else
+        {
+            StatusMessage = $"Не удалось создать маршрут {SelectedNewRouteSource.Name} -> {SelectedNewRouteTarget.Name} (уже существует или недопустим).";
+        }
+    }
+
+    private void UpdateDefaultRouteSelections()
+    {
+        if (_selectedNewRouteSource == null || !Nodes.Contains(_selectedNewRouteSource))
+        {
+            SelectedNewRouteSource = Nodes.FirstOrDefault(n => n.OutputPins.Count > 0);
+        }
+        if (_selectedNewRouteTarget == null || !Nodes.Contains(_selectedNewRouteTarget))
+        {
+            SelectedNewRouteTarget = Nodes.FirstOrDefault(n => n.InputPins.Count > 0 && n != _selectedNewRouteSource)
+                                     ?? Nodes.FirstOrDefault(n => n.InputPins.Count > 0);
         }
     }
 
@@ -504,6 +1025,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             SampleRate = 48000,
             BitDepth = 24,
             Channels = 2,
+            ExclusiveMode = _enableExclusiveModeByDefault,
             Volume = 1.0f
         };
 
@@ -526,6 +1048,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             SampleRate = 48000,
             BitDepth = 24,
             Channels = 2,
+            ExclusiveMode = _enableExclusiveModeByDefault,
             Volume = 1.0f
         };
 
@@ -533,10 +1056,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         AddNodeInternal(repeaterNode);
         AddNodeInternal(outNode);
 
-        // Connect In -> Repeater and Repeater -> Out
         ConnectPins(inNode.OutputPins[0], repeaterNode.InputPins[0]);
         ConnectPins(repeaterNode.OutputPins[0], outNode.InputPins[0]);
 
+        UpdateDefaultRouteSelections();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
         StatusMessage = "Загружен стартовый шаблон маршрутизации: Вход -> Повторитель (AutoBest) -> Выход.";
@@ -545,17 +1068,23 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public void AddInputNode()
     {
         int count = Nodes.Count(n => n.NodeType == AudioNodeType.InputDevice) + 1;
+        string id = $"in-{count}";
+        while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+            id = $"in-{++count}";
+
         var dev = AvailableCaptureDevices.ElementAtOrDefault(count - 1) ?? AvailableCaptureDevices.FirstOrDefault();
-        var node = new NodeViewModel($"in-{count}", dev?.Name ?? $"Вход {count}", AudioNodeType.InputDevice, 60, 80 + (count * 90))
+        var node = new NodeViewModel(id, dev?.Name ?? $"Вход {count}", AudioNodeType.InputDevice, 60, 80 + (count * 90))
         {
             DeviceId = dev?.Id ?? Guid.NewGuid().ToString(),
             DeviceDisplayName = dev?.Name ?? "WASAPI Вход",
             BufferFrameSize = _masterBufferFrameSize,
             SampleRate = 48000,
             BitDepth = 24,
-            Channels = 2
+            Channels = 2,
+            ExclusiveMode = _enableExclusiveModeByDefault
         };
         AddNodeInternal(node);
+        UpdateDefaultRouteSelections();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
     }
@@ -563,7 +1092,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public void AddRepeaterNode()
     {
         int count = Nodes.Count(n => n.NodeType == AudioNodeType.Mixer) + 1;
-        var node = new NodeViewModel($"repeater-{count}", $"Повторитель {count}", AudioNodeType.Mixer, 380, 80 + (count * 90))
+        string id = $"repeater-{count}";
+        while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+            id = $"repeater-{++count}";
+
+        var node = new NodeViewModel(id, $"Повторитель {count}", AudioNodeType.Mixer, 380, 80 + (count * 90))
         {
             BufferFrameSize = _masterBufferFrameSize,
             SampleRate = 48000,
@@ -573,6 +1106,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             EnableLimiter = true
         };
         AddNodeInternal(node);
+        UpdateDefaultRouteSelections();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
     }
@@ -580,17 +1114,23 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public void AddOutputNode()
     {
         int count = Nodes.Count(n => n.NodeType == AudioNodeType.OutputDevice) + 1;
+        string id = $"out-{count}";
+        while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+            id = $"out-{++count}";
+
         var dev = AvailableRenderDevices.ElementAtOrDefault(count - 1) ?? AvailableRenderDevices.FirstOrDefault();
-        var node = new NodeViewModel($"out-{count}", dev?.Name ?? $"Выход {count}", AudioNodeType.OutputDevice, 720, 80 + (count * 90))
+        var node = new NodeViewModel(id, dev?.Name ?? $"Выход {count}", AudioNodeType.OutputDevice, 720, 80 + (count * 90))
         {
             DeviceId = dev?.Id ?? Guid.NewGuid().ToString(),
             DeviceDisplayName = dev?.Name ?? "WASAPI Выход",
             BufferFrameSize = _masterBufferFrameSize,
             SampleRate = 48000,
             BitDepth = 24,
-            Channels = 2
+            Channels = 2,
+            ExclusiveMode = _enableExclusiveModeByDefault
         };
         AddNodeInternal(node);
+        UpdateDefaultRouteSelections();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
     }
@@ -599,20 +1139,22 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
         node.OnChanged = OnGraphModified;
+        node.OnDuplicateRequested = n => DuplicateNode(n);
+        node.OnDisconnectAllRequested = DisconnectAllNodeLinks;
+        node.OnDeleteRequested = RemoveNode;
         Nodes.Add(node);
     }
 
     public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin)
     {
         if (sourcePin == null || targetPin == null) return false;
-        if (sourcePin.IsInput == targetPin.IsInput) return false; // Must be output -> input
+        if (sourcePin.IsInput == targetPin.IsInput) return false;
 
         var outPin = sourcePin.IsInput ? targetPin : sourcePin;
         var inPin = sourcePin.IsInput ? sourcePin : targetPin;
 
-        if (outPin.OwnerNode == inPin.OwnerNode) return false; // No self loops
+        if (outPin.OwnerNode == inPin.OwnerNode) return false;
 
-        // Avoid duplicate links
         if (Connections.Any(c => c.SourcePin == outPin && c.TargetPin == inPin))
             return false;
 
@@ -652,6 +1194,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             Nodes.Remove(node);
         }
 
+        UpdateDefaultRouteSelections();
         OnPropertyChanged(nameof(ActiveRoutesCount));
         OnGraphModified();
     }
@@ -663,6 +1206,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Nodes.Clear();
         RouteRows.Clear();
         PendingConnectionSource = null;
+        UpdateDefaultRouteSelections();
         OnPropertyChanged(nameof(ActiveRoutesCount));
         OnGraphModified();
     }
@@ -682,7 +1226,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             var encoding = n.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
             var format = new AudioFormat(n.SampleRate, n.BitDepth, n.Channels, encoding);
-            var streamConfig = new AudioStreamConfig(n.BufferFrameSize, false, n.SampleRate, n.BitDepth, n.Channels);
+            var streamConfig = new AudioStreamConfig(n.BufferFrameSize, n.ExclusiveMode, n.SampleRate, n.BitDepth, n.Channels);
             string adapterName = string.IsNullOrWhiteSpace(n.DeviceDisplayName) ? n.Name : n.DeviceDisplayName;
 
             AudioNode coreNode;
@@ -725,7 +1269,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             catch
             {
-                // Ignore invalid connection attempts in model
             }
         }
 
@@ -743,7 +1286,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             DslText = _dslService.FormatGraphToDsl(graph, positions);
             DslErrorMessage = null;
 
-            // Sync Table Rows
             RouteRows.Clear();
             foreach (var conn in Connections)
             {
@@ -770,8 +1312,11 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     },
                     OnDeleteRequested = (r) =>
                     {
+                        conn.SourcePin.IsConnected = false;
+                        conn.TargetPin.IsConnected = false;
                         Connections.Remove(conn);
                         RouteRows.Remove(r);
+                        OnPropertyChanged(nameof(ActiveRoutesCount));
                         OnGraphModified();
                     }
                 };
@@ -823,6 +1368,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     vm.BitDepth = inDevice.DeviceFormat.BitDepth;
                     vm.Channels = inDevice.DeviceFormat.Channels;
                     vm.BufferFrameSize = inDevice.StreamConfig.BufferFrameSize;
+                    vm.ExclusiveMode = inDevice.StreamConfig.ExclusiveMode;
                 }
                 else if (node is OutputDeviceNode outDevice)
                 {
@@ -832,6 +1378,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     vm.BitDepth = outDevice.DeviceFormat.BitDepth;
                     vm.Channels = outDevice.DeviceFormat.Channels;
                     vm.BufferFrameSize = outDevice.StreamConfig.BufferFrameSize;
+                    vm.ExclusiveMode = outDevice.StreamConfig.ExclusiveMode;
                 }
                 else if (node is AudioMixerNode mixer)
                 {
@@ -862,6 +1409,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
+            UpdateDefaultRouteSelections();
             OnPropertyChanged(nameof(ActiveRoutesCount));
             StatusMessage = "Карта маршрутизации успешно обновлена из строки DSL.";
         }
@@ -1046,6 +1594,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     vm.BitDepth = inDev.DeviceFormat.BitDepth;
                     vm.Channels = inDev.DeviceFormat.Channels;
                     vm.BufferFrameSize = inDev.StreamConfig.BufferFrameSize;
+                    vm.ExclusiveMode = inDev.StreamConfig.ExclusiveMode;
                     vm.QualityMode = inDev.QualityMode;
 
                     if (resolution?.MatchedDevice != null)
@@ -1070,6 +1619,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                     vm.BitDepth = outDev.DeviceFormat.BitDepth;
                     vm.Channels = outDev.DeviceFormat.Channels;
                     vm.BufferFrameSize = outDev.StreamConfig.BufferFrameSize;
+                    vm.ExclusiveMode = outDev.StreamConfig.ExclusiveMode;
 
                     if (resolution?.MatchedDevice != null)
                     {
@@ -1115,6 +1665,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
+            UpdateDefaultRouteSelections();
             OnPropertyChanged(nameof(ActiveRoutesCount));
         }
         finally

@@ -25,7 +25,7 @@ public sealed class DesktopAudioService : IDisposable
     private readonly AudioGraphEngine _engine;
     private readonly ConcurrentDictionary<string, float> _nodePeakLevels = new(StringComparer.OrdinalIgnoreCase);
 
-    private int _bufferFrameSize = 128; // Default low-latency ~2.6ms @ 48kHz
+    private int _bufferFrameSize = 128;
     private int _sampleRate = 48000;
     private bool _disposed;
 
@@ -34,11 +34,16 @@ public sealed class DesktopAudioService : IDisposable
     public bool IsRunning => _engine.IsRunning;
     public int BufferFrameSize => _bufferFrameSize;
 
+    public bool EnableXrunProtection
+    {
+        get => _engine.EnableXrunProtection;
+        set => _engine.EnableXrunProtection = value;
+    }
+
     public DesktopAudioService(IAudioDeviceEnumerator? deviceEnumerator = null)
     {
         _deviceEnumerator = deviceEnumerator ?? new DeviceEnumerator();
 
-        // Create stream client factory linking AudioGraphEngine to WASAPI endpoints
         _engine = new AudioGraphEngine(
             clientFactory: CreateStreamClient,
             coordinator: new PlanReclamationCoordinator(),
@@ -74,7 +79,6 @@ public sealed class DesktopAudioService : IDisposable
         ArgumentNullException.ThrowIfNull(graph);
         _bufferFrameSize = Math.Clamp(bufferFrameSize, 16, 4096);
 
-        // Derive master sample rate from nodes if available
         var firstNode = graph.Nodes.FirstOrDefault();
         if (firstNode is InputDeviceNode inNode)
             _sampleRate = inNode.DeviceFormat.SampleRate;
@@ -98,6 +102,19 @@ public sealed class DesktopAudioService : IDisposable
     {
         _engine.Stop();
         _nodePeakLevels.Clear();
+    }
+
+    public void ResetXrunCounters()
+    {
+        var plan = _engine.ActivePlan;
+        if (plan != null && _engine.Graph != null)
+        {
+            foreach (var node in _engine.Graph.Nodes)
+            {
+                plan.GetCaptureBuffer(node.Id)?.ResetCounters();
+                plan.GetRenderBuffer(node.Id)?.ResetCounters();
+            }
+        }
     }
 
     public EngineStats GetStats()
@@ -157,7 +174,7 @@ public sealed class DesktopAudioService : IDisposable
         }
         catch
         {
-            // Fallback mock stream client if physical audio hardware is unavailable (e.g. headless CI)
+            // Fallback mock stream client if physical audio hardware is unavailable
         }
 
         return new Core.Mocks.MockAudioStreamClient(device, config);

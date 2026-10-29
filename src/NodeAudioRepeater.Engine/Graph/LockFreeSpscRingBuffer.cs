@@ -24,13 +24,7 @@ public struct SpscConsumerState
 
 /// <summary>
 /// Ultra-high-performance lock-free Single-Producer Single-Consumer (SPSC) circular ring buffer.
-/// Features:
-/// 1. 128-byte cache-line padding between producer and consumer fields ([StructLayout(LayoutKind.Explicit, Size = 128)])
-///    to completely eliminate false sharing and prefetcher contention across CPU cores.
-/// 2. Power-of-two capacity with single-cycle bitwise masking (zero integer division).
-/// 3. Monotonic 64-bit indices to prevent wrap-around bugs.
-/// 4. Store-Release and Load-Acquire memory barriers via Volatile operations.
-/// 5. Zero-allocation batch Read and Write operations using Span&lt;T&gt;.
+/// Includes non-blocking overrun protection and latency-bounding discard operations.
 /// </summary>
 public sealed class LockFreeSpscRingBuffer<T> where T : struct
 {
@@ -45,7 +39,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
     /// <summary>
     /// Current number of unread items available in the buffer.
-    /// Thread-safe for external diagnostic monitoring (e.g. watermark controller).
     /// </summary>
     public int Count
     {
@@ -80,7 +73,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         if (minimumCapacity <= 0 || minimumCapacity > (1 << 30))
             throw new ArgumentOutOfRangeException(nameof(minimumCapacity), minimumCapacity, "Capacity must be positive and not exceed 2^30.");
 
-        // Enforce power-of-two sizing for bitwise wrap-around
         _capacity = (int)BitOperations.RoundUpToPowerOf2((uint)minimumCapacity);
         if (_capacity < 16) _capacity = 16;
         _mask = _capacity - 1;
@@ -94,8 +86,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
     /// Writes as many elements as possible from source into the ring buffer without blocking.
     /// Zero heap allocations, zero locks.
     /// </summary>
-    /// <param name="source">Input elements span.</param>
-    /// <returns>Number of elements actually written.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Write(ReadOnlySpan<T> source)
     {
@@ -107,7 +97,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
         if (freeSpace < source.Length)
         {
-            // Refresh cached read index with Load-Acquire semantics
             currentCachedRead = Volatile.Read(ref _consumer.ReadIndex);
             _producer.CachedReadIndex = currentCachedRead;
             freeSpace = (int)(_capacity - (currentWrite - currentCachedRead));
@@ -123,17 +112,14 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         int writeOffset = (int)(currentWrite & _mask);
         int firstChunk = Math.Min(toWrite, _capacity - writeOffset);
 
-        // Copy first chunk up to end of circular array
         source.Slice(0, firstChunk).CopyTo(_buffer.AsSpan(writeOffset, firstChunk));
 
-        // Copy remaining wrap-around chunk from start of array
         int secondChunk = toWrite - firstChunk;
         if (secondChunk > 0)
         {
             source.Slice(firstChunk, secondChunk).CopyTo(_buffer.AsSpan(0, secondChunk));
         }
 
-        // Publish updated write pointer with Store-Release semantics
         Volatile.Write(ref _producer.WriteIndex, currentWrite + toWrite);
 
         if (toWrite < source.Length)
@@ -148,8 +134,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
     /// Reads as many elements as possible from the ring buffer into destination without blocking.
     /// Zero heap allocations, zero locks.
     /// </summary>
-    /// <param name="destination">Output destination span.</param>
-    /// <returns>Number of elements actually read.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Read(Span<T> destination)
     {
@@ -161,7 +145,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
         if (available < destination.Length)
         {
-            // Refresh cached write index with Load-Acquire semantics
             currentCachedWrite = Volatile.Read(ref _producer.WriteIndex);
             _consumer.CachedWriteIndex = currentCachedWrite;
             available = (int)(currentCachedWrite - currentRead);
@@ -177,17 +160,14 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         int readOffset = (int)(currentRead & _mask);
         int firstChunk = Math.Min(toRead, _capacity - readOffset);
 
-        // Copy first chunk
         _buffer.AsSpan(readOffset, firstChunk).CopyTo(destination.Slice(0, firstChunk));
 
-        // Copy second chunk
         int secondChunk = toRead - firstChunk;
         if (secondChunk > 0)
         {
             _buffer.AsSpan(0, secondChunk).CopyTo(destination.Slice(firstChunk, secondChunk));
         }
 
-        // Publish updated read pointer with Store-Release semantics
         Volatile.Write(ref _consumer.ReadIndex, currentRead + toRead);
 
         if (toRead < destination.Length)
@@ -199,8 +179,30 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
     }
 
     /// <summary>
+    /// Advances the consumer read pointer to discard stale backlog elements and bound latency.
+    /// Safe to call on the consumer thread.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int DiscardOldest(int maxElementsToDiscard)
+    {
+        if (maxElementsToDiscard <= 0) return 0;
+
+        long currentRead = Volatile.Read(ref _consumer.ReadIndex);
+        long currentWrite = Volatile.Read(ref _producer.WriteIndex);
+        int available = (int)Math.Clamp(currentWrite - currentRead, 0, _capacity);
+        int toDiscard = Math.Min(maxElementsToDiscard, available);
+
+        if (toDiscard > 0)
+        {
+            Volatile.Write(ref _consumer.ReadIndex, currentRead + toDiscard);
+            _consumer.CachedWriteIndex = currentWrite;
+        }
+
+        return toDiscard;
+    }
+
+    /// <summary>
     /// Clears the ring buffer by resetting read and write indices.
-    /// Should only be called when streams are paused or synchronized.
     /// </summary>
     public void Reset()
     {
@@ -208,5 +210,11 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         Volatile.Write(ref _consumer.ReadIndex, currentWrite);
         _producer.CachedReadIndex = currentWrite;
         _consumer.CachedWriteIndex = currentWrite;
+    }
+
+    public void ResetCounters()
+    {
+        Volatile.Write(ref _producer.OverrunCount, 0);
+        Volatile.Write(ref _consumer.UnderrunCount, 0);
     }
 }
