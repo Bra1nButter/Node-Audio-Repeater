@@ -1,9 +1,9 @@
-# E2E Test Infra: Node Audio Repeater UI Modernization
+# E2E Test Infra: Node Audio Repeater
 
 ## Test Philosophy
 - Requirement-driven, opaque-box, and non-regression.
-- Baseline: All 365 baseline tests + UI Modernization test suites pass in Release mode (`dotnet test -c Release`).
-- Methodology: Category-Partition, Boundary Value Analysis, Pairwise Combinatorial Testing, and UI/Engine Integration Testing.
+- Baseline + Modernization Suite: All 382+ automated tests pass in Release mode (`dotnet test -c Release`).
+- Methodology: Category-Partition, Boundary Value Analysis, Pairwise Combinatorial Testing, Real-Time Allocation Verification, and UI/Engine Integration Testing.
 
 ## Feature Inventory & Test Mapping
 | # | Feature | Requirement Source | Tier 1 (Coverage) | Tier 2 (Boundary) | Tier 3 (Cross-Feature) | Tier 4 (Workload/E2E) |
@@ -23,13 +23,25 @@
 | F13 | Canvas Zoom & Pan Matrix | R3 | ✓ | ✓ | ✓ | ✓ |
 | F14 | Floating Zoom HUD | R3 | ✓ | ✓ | ✓ | ✓ |
 | F15 | Safe Splitter MinWidth | R3 | ✓ | ✓ | ✓ | ✓ |
+| F16 | Interactive Minimap | R3/R4 | ✓ | ✓ | ✓ | ✓ |
+| F17 | Graph-Free Table Studio | R4 | ✓ | ✓ | ✓ | ✓ |
+| F18 | RMB Context Menus | R4 | ✓ | ✓ | ✓ | ✓ |
+| F19 | Node Format & Channels | R4 | ✓ | ✓ | ✓ | ✓ |
+| F20 | Populate All System I/O | R4 | ✓ | ✓ | ✓ | ✓ |
+| F21 | 64/128-Sample & XRun Guard | R5 | ✓ | ✓ | ✓ | ✓ |
+| F22 | App Settings & Auto-Start | R6 | ✓ | ✓ | ✓ | ✓ |
 
 ## Test Architecture
 - Test runner: `dotnet test -c Release`
 - Test project: `tests/NodeAudioRepeater.Tests/NodeAudioRepeater.Tests.csproj`
-- Mock Stream Clients: `NodeAudioRepeater.Core.Mocks.MockAudioStreamClient` allowing deterministic testing without physical WASAPI audio hardware.
-- UI Test Harness: ViewModel testing, WPF XAML template & layout verification, and Transform matrix validation.
+- Key New Test Suites:
+  - `tests/NodeAudioRepeater.Tests/App/ThemeAndControlTemplateTests.cs`
+  - `tests/NodeAudioRepeater.Tests/App/AdversarialThemeAndControlStressTests.cs`
+  - `tests/NodeAudioRepeater.Tests/App/DeviceSelectionAndPresetResolutionTests.cs`
+  - `tests/NodeAudioRepeater.Tests/App/ResponsiveLayoutAndCanvasNavigationTests.cs`
+  - `tests/NodeAudioRepeater.Tests/App/AdvancedFeaturesAndXrunProtectionTests.cs`
+  - `tests/NodeAudioRepeater.Tests/Engine/DynamicStreamReconfigurationTests.cs`
 
 ## Pass/Fail Criteria
 - Exit code 0 on `dotnet test -c Release`.
-- Zero test failures across all baseline and new test fixtures.
+- Zero test failures across all test fixtures.

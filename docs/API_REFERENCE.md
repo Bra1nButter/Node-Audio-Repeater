@@ -1,30 +1,29 @@
 # Справочник API и спецификации форматов Node Audio Repeater
 
-## 1. Спецификация JSON-пресетов (Preset Schema)
+## 1. Спецификация JSON-пресетов (`GraphPresetDto`)
 
-Конфигурация маршрутизации сериализуется с использованием Source-Generated `System.Text.Json` сериализатора в файл с расширением `.json`.
-
-### 1.1 Структура корневого объекта `GraphPresetDto`
+Конфигурация маршрутизации сохраняется в формате JSON с помощью Source-Generated `System.Text.Json`.
 
 ```json
 {
-  "name": "Live Performance Setup",
+  "name": "Low-Latency Studio Setup",
   "engineSettings": {
     "defaultLatency": 64,
-    "lockFreeBufferSize": 4096
+    "masterSampleRate": 48000,
+    "enableMmcss": true
   },
   "nodes": [
     {
-      "id": "mic-in",
+      "id": "in-mic",
       "type": "InputDevice",
       "name": "Studio Microphone",
-      "position": { "x": 100.0, "y": 150.0 },
+      "position": { "x": 60.0, "y": 100.0 },
       "deviceId": "{0.0.1.00000000}.{a1b2c3d4-...}",
       "format": {
         "sampleRate": 48000,
-        "bitDepth": 32,
+        "bitDepth": 24,
         "channels": 2,
-        "encoding": "IeeeFloat"
+        "encoding": "Pcm"
       },
       "bufferSize": 64,
       "exclusiveMode": false,
@@ -33,8 +32,8 @@
       "isMuted": false,
       "ports": [
         {
-          "id": "port-out-1",
-          "name": "Out",
+          "id": "out-0",
+          "name": "Capture Out",
           "direction": "Output",
           "channels": 2
         }
@@ -43,56 +42,39 @@
   ],
   "links": [
     {
-      "id": "link-mic-mixer",
-      "sourceNodeId": "mic-in",
-      "sourcePortId": "port-out-1",
-      "targetNodeId": "main-mixer",
-      "targetPortId": "port-in-1",
-      "volume": 0.95,
-      "isMuted": false,
-      "channelMatrix": [
-        [1.0, 0.0],
-        [0.0, 1.0]
-      ]
+      "id": "link-in-mic-repeater-main",
+      "sourceNodeId": "in-mic",
+      "sourcePortId": "out-0",
+      "targetNodeId": "repeater-main",
+      "targetPortId": "in-0",
+      "volume": 1.0,
+      "isMuted": false
     }
   ]
 }
 ```
 
-### 1.2 Описание полей DTO:
+---
 
-- `GraphPresetDto`:
-  - `name` (string): Читаемое название пресета.
-  - `engineSettings` (`EngineSettingsDto`): Глобальные параметры аудиодвижка (размер буфера по умолчанию, размер кольцевого буфера).
-  - `nodes` (`List<NodePresetDto>`): Список нод графа.
-  - `links` (`List<LinkPresetDto>`): Список направленных соединений между портами нод.
-- `NodePresetDto`:
-  - `id` (string): Уникальный строковый идентификатор вершины.
-  - `type` (enum): `InputDevice` (0), `OutputDevice` (1), `Mixer` (2), `Processing` (3).
-  - `name` (string): Пользовательское имя ноды.
-  - `position` (`NodePositionDto`): Координаты `(X, Y)` на визуальном полотне.
-  - `deviceId` (string?): Идентификатор конечной точки Windows Audio Endpoint.
-  - `format` (`AudioFormatDto`): Частота дискретизации, битность, количество каналов, формат кодирования (`Pcm` или `IeeeFloat`).
-  - `bufferSize` (int): Размер аппаратного кванта буфера в кадрах.
-  - `exclusiveMode` (bool): Флаг монопольного захвата/вывода WASAPI.
-  - `qualityMode` (enum): `Manual` (0), `AutoWorstSource` (1), `AutoBestSource` (2).
-  - `volume` (float): Коэффициент усиления от 0.0 до 2.0.
-  - `isMuted` (bool): Флаг глушения канала.
-- `LinkPresetDto`:
-  - `id` (string): Идентификатор соединения.
-  - `sourceNodeId` / `sourcePortId`: Идентификаторы источника.
-  - `targetNodeId` / `targetPortId`: Идентификаторы приемника.
-  - `volume` (float): Коэффициент усиления маршрута (0.0–2.0).
-  - `isMuted` (bool): Флаг глушения маршрута.
-  - `channelMatrix` (float[][]?): Матрица весовых коэффициентов микширования каналов $M \times N$.
+## 2. Спецификация файла настроек приложения (`app_settings.json`)
+
+Хранится в `%APPDATA%\NodeAudioRepeater\app_settings.json` и управляется сервисом `AppSettingsService`:
+
+```json
+{
+  "AutoStartWithWindows": true,
+  "AutoStartEngineOnLaunch": true,
+  "StartMinimized": false,
+  "DefaultBufferFrameSize": 64,
+  "EnableXrunProtection": true,
+  "EnableExclusiveModeByDefault": false,
+  "ShowMinimap": true
+}
+```
 
 ---
 
-## 2. Грамматика DSL (String Routing Grammar)
-
-Скрипт маршрутизации использует компактный построчный синтаксис, оптимизированный для быстрого чтения и написания.
-
-### 2.1 EBNF Спецификация:
+## 3. Грамматика DSL (String Routing Grammar)
 
 ```ebnf
 Script          ::= { Line } ;
@@ -117,76 +99,58 @@ NodeAttribute   ::= 'Name=' StringLiteral
 RouteStatement  ::= ( 'ROUTE:' | '' ) NodeId '->' NodeId { '|' RouteAttribute } ;
 RouteAttribute  ::= 'Vol=' Percentage
                   | 'Mute=' Boolean ;
-
-Percentage      ::= Number [ '%' ] ;
-QualityValue    ::= 'AutoBest' | 'AutoWorst' | 'Manual'
-                  | '"auto (лучший источник)"' | '"auto (худший источник)"' ;
-Boolean         ::= 'True' | 'False' | 'true' | 'false' ;
 ```
 
 ---
 
-## 3. Программный интерфейс ядра (C# Core & Engine API)
+## 4. Программный интерфейс C# (Core, Engine & App)
 
-### 3.1 `AudioRoutingGraphModel` (`NodeAudioRepeater.Core.Graph`)
-Управляет топологией графа аудиоканалов:
+### 4.1 `LockFreeSpscRingBuffer<T>` (`NodeAudioRepeater.Engine.Graph`)
+Неблокирующий кольцевой буфер с выравниванием кэш-линий (128 байт) и поддержкой сброса устаревших данных:
 ```csharp
-public class AudioRoutingGraphModel
+public sealed class LockFreeSpscRingBuffer<T> where T : struct
 {
-    public IReadOnlyCollection<AudioNode> Nodes { get; }
-    public IReadOnlyCollection<AudioRouteLink> Links { get; }
+    public int Capacity { get; }
+    public int Count { get; }
+    public long UnderrunCount { get; }
+    public long OverrunCount { get; }
 
-    public void AddNode(AudioNode node);
-    public void RemoveNode(string nodeId);
-    public AudioRouteLink Connect(string sourceNodeId, string targetNodeId, RouteParameters? parameters = null);
-    public void Disconnect(string linkId);
-    public bool HasCycles();
-    public IReadOnlyList<AudioNode> TopologicalSort();
-}
-```
-
-### 3.2 `RcuPlanCompiler` (`NodeAudioRepeater.Engine.Graph`)
-Компилирует топологический граф в неизменяемый план выполнения с сохранением фильтров и сглаживания:
-```csharp
-public class RcuPlanCompiler
-{
-    public GraphExecutionPlan Compile(AudioRoutingGraphModel graph, GraphExecutionPlan? previousPlan = null);
-}
-```
-
-### 3.3 `PlanReclamationCoordinator` (`NodeAudioRepeater.Engine.Graph`)
-Обеспечивает атомарную замену планов без блокировок и безопасную утилизацию устаревших планов:
-```csharp
-public class PlanReclamationCoordinator : IDisposable
-{
-    public void SwapPlan(GraphExecutionPlan newPlan);
-    public void ExecuteAudioBlock(int frameCount);
-}
-```
-
-### 3.4 `SincResampler` (`NodeAudioRepeater.Core.Dsp`)
-Высокоточный полосовой ресэмплер реального времени:
-```csharp
-public class SincResampler
-{
-    public int SourceSampleRate { get; }
-    public int TargetSampleRate { get; }
-    public int Channels { get; }
-
-    public int Process(ReadOnlySpan<float> input, Span<float> output);
+    public int Write(ReadOnlySpan<T> source);
+    public int Read(Span<T> destination);
+    public int DiscardOldest(int maxElementsToDiscard);
     public void Reset();
+    public void ResetCounters();
 }
 ```
 
-### 3.5 `VolumeSmoother` (`NodeAudioRepeater.Core.Dsp`)
-Плавный интерполятор коэффициента усиления без щелчков:
+### 4.2 `AudioGraphEngine` (`NodeAudioRepeater.Engine.Graph`)
+Координатор выполнения аудиографа с квантовым разбиением блоков и защитой XRun:
 ```csharp
-public class VolumeSmoother
+public sealed class AudioGraphEngine : IDisposable
 {
-    public float CurrentVolume { get; }
-    public float TargetVolume { get; set; }
-    public bool IsMuted { get; set; }
+    public bool IsRunning { get; }
+    public bool EnableXrunProtection { get; set; }
+    public GraphExecutionPlan? ActivePlan { get; }
 
-    public void Process(Span<float> buffer, int frameCount, int channels);
+    public void SetGraph(AudioRoutingGraphModel graph, int bufferFrameSize = 128);
+    public void SynchronizeStreamClients();
+    public void HandleCaptureCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount);
+    public void HandleRenderCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount);
+    public float GetNodePeakLevel(string nodeId);
+}
+```
+
+### 4.3 `AppSettingsService` (`NodeAudioRepeater.App.Services`)
+Сервис сохранения настроек и управления автозапуском Windows через реестр:
+```csharp
+public sealed class AppSettingsService
+{
+    public const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    public const string AppRegistryValueName = "NodeAudioRepeater";
+
+    public AppSettingsModel Load();
+    public void Save(AppSettingsModel settings);
+    public bool IsWindowsAutoStartConfigured();
+    public bool SetWindowsAutoStart(bool enable, string? customExecutablePath = null);
 }
 ```
