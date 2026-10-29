@@ -46,7 +46,37 @@ public sealed class NodeViewModel : ViewModelBase
     public AudioNodeType NodeType
     {
         get => _nodeType;
-        set => SetProperty(ref _nodeType, value);
+        set
+        {
+            if (SetProperty(ref _nodeType, value))
+            {
+                OnPropertyChanged(nameof(IsDeviceNode));
+                OnPropertyChanged(nameof(IsInputDevice));
+                OnPropertyChanged(nameof(IsOutputDevice));
+                OnPropertyChanged(nameof(IsMixerNode));
+            }
+        }
+    }
+
+    public bool IsDeviceNode => _nodeType == AudioNodeType.InputDevice || _nodeType == AudioNodeType.OutputDevice;
+    public bool IsInputDevice => _nodeType == AudioNodeType.InputDevice;
+    public bool IsOutputDevice => _nodeType == AudioNodeType.OutputDevice;
+    public bool IsMixerNode => _nodeType == AudioNodeType.Mixer;
+
+    public ObservableCollection<AudioDeviceInfo> AvailableDevices { get; } = [];
+
+    public AudioDeviceInfo? SelectedDevice
+    {
+        get => AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, _deviceId, StringComparison.OrdinalIgnoreCase));
+        set
+        {
+            if (value != null && SetProperty(ref _deviceId, value.Id))
+            {
+                DeviceDisplayName = value.Name;
+                OnPropertyChanged(nameof(SelectedDevice));
+                OnChanged?.Invoke();
+            }
+        }
     }
 
     public double X
@@ -186,7 +216,15 @@ public sealed class NodeViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _deviceId, value))
+            {
+                var match = AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, value, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                {
+                    DeviceDisplayName = match.Name;
+                }
+                OnPropertyChanged(nameof(SelectedDevice));
                 OnChanged?.Invoke();
+            }
         }
     }
 
@@ -196,17 +234,31 @@ public sealed class NodeViewModel : ViewModelBase
         set => SetProperty(ref _deviceDisplayName, value);
     }
 
+    public const double PeakMeterTrackWidth = 240.0;
+
     public float PeakLevel
     {
         get => _peakLevel;
         set
         {
             if (SetProperty(ref _peakLevel, value))
+            {
+                OnPropertyChanged(nameof(PeakLevelWidth));
                 OnPropertyChanged(nameof(PeakLevelWidthPercent));
+            }
         }
     }
 
-    public double PeakLevelWidthPercent => Math.Min(100.0, _peakLevel * 100.0);
+    /// <summary>
+    /// Real width of the peak indicator bar in DIP (0.0 to 240.0).
+    /// At max signal (>= 1.0) fills 100% of the available track width.
+    /// </summary>
+    public double PeakLevelWidth => Math.Clamp((double)_peakLevel, 0.0, 1.0) * PeakMeterTrackWidth;
+
+    /// <summary>
+    /// Peak level in percent [0.0, 100.0].
+    /// </summary>
+    public double PeakLevelWidthPercent => Math.Clamp((double)_peakLevel * 100.0, 0.0, 100.0);
 
     public bool IsSelected
     {

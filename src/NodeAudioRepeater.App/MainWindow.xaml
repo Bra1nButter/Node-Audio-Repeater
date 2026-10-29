@@ -76,11 +76,10 @@
                                  IsChecked="{Binding IsNodeGraphView, Mode=OneWay}"
                                  Command="{Binding DataContext.ApplyDslCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                  Click="OnSelectNodeGraphView"
-                                 Foreground="{StaticResource TextPrimaryBrush}" FontSize="12" Margin="0,0,12,0"/>
+                                 Margin="0,0,4,0"/>
                     <RadioButton Content="📄 Строка / Таблица" GroupName="ViewMode"
                                  IsChecked="{Binding IsStringTableView, Mode=OneWay}"
-                                 Click="OnSelectStringTableView"
-                                 Foreground="{StaticResource TextPrimaryBrush}" FontSize="12"/>
+                                 Click="OnSelectStringTableView"/>
                 </StackPanel>
 
                 <!-- Node Adding & Presets -->
@@ -201,10 +200,12 @@
                                             </Grid>
 
                                             <!-- Live Peak VU Meter -->
-                                            <Grid Grid.Row="1" Height="6" Margin="0,0,0,8" Background="#16161B">
-                                                <Border HorizontalAlignment="Left" Width="{Binding PeakLevelWidthPercent}"
-                                                        Background="{StaticResource AccentEmeraldBrush}" CornerRadius="2"/>
-                                            </Grid>
+                                            <Border Grid.Row="1" Height="6" Margin="0,0,0,8" Background="#16161B" CornerRadius="2">
+                                                <Border HorizontalAlignment="Left"
+                                                        Width="{Binding PeakLevelWidth}"
+                                                        Background="{StaticResource DawPeakMeterBrush}"
+                                                        CornerRadius="2"/>
+                                            </Border>
 
                                             <!-- Pins Area -->
                                             <Grid Grid.Row="2" Margin="0,0,0,8">
@@ -264,9 +265,9 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="Качество:" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                                     <ComboBox Grid.Column="1"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
                                                               ItemsSource="{Binding DataContext.AvailableQualityModes, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                              SelectedItem="{Binding QualityMode, Mode=TwoWay}"
-                                                              FontSize="10" Height="22"/>
+                                                              SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
                                                 </Grid>
 
                                                 <!-- Format & Buffer specs -->

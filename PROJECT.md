@@ -1,185 +1,73 @@
-# Project: Windows Desktop Multi-Channel Audio Repeater & Routing Application
+# Project: Node Audio Repeater UI Modernization
 
 ## Architecture
-The application is structured into modular layers targeting .NET 10 (`net10.0` / `net10.0-windows`), separating real-time audio DSP, WASAPI hardware driver integration, UI presentation, and configuration persistence:
+The application is structured into four primary assemblies:
+1. `NodeAudioRepeater.Core`: Pure domain models, audio formats, DSP algorithms, graph definitions, and preset models.
+2. `NodeAudioRepeater.Engine`: WASAPI streaming clients, SPSC lock-free ring buffers, RCU compiler, audio graph execution engine, and device enumerators.
+3. `NodeAudioRepeater.App`: WPF desktop interface (MVVM), interactive graph canvas, route matrix table, DSL rule editor, and DAW visual theme.
+4. `NodeAudioRepeater.Tests`: xUnit automated test suite verifying Core DSP, Engine streaming, graph compilation, preset serialization, and UI ViewModels.
 
-```
-+---------------------------------------------------------------------------------------------------------+
-|                                        NodeAudioRepeater.App (WPF)                                      |
-|  - Modern Dark Pro-Audio UI                                                                             |
-|  - Interactive Node Graph Canvas (Draggable nodes, Cubic Bezier splines, Port docking, Snap-to-grid)    |
-|  - Tabular View (DataGrid, batch mute/gain, search, sorting) & DSL Text Editor (EBNF parser & linter)   |
-|  - GraphSyncCoordinator (Two-way synchronization with origin tagging & re-entrancy suppression)          |
-|  - Real-time Decoupled Level Meters (Peak/RMS ballistics, clip-hold indicators @ 60 FPS)                |
-+---------------------------------------------------------------------------------------------------------+
-                                                     |
-                                                     v
-+---------------------------------------------------------------------------------------------------------+
-|                                        NodeAudioRepeater.Core                                           |
-|  - AudioRoutingGraphModel: SSoT M:N DAG topology, nodes, links, mixing & splitting                      |
-|  - Lock-Free RCU Plan Compiler: Generates immutable execution plans for atomic swapping                 |
-|  - DSP Processing Pipeline:                                                                             |
-|    * Canonical 32-bit Float processing with SIMD acceleration                                           |
-|    * High-fidelity Polyphase Kaiser Sinc Resampler (44.1k, 48k, 96k, 192k)                              |
-|    * Closed-loop PI Watermark Controller with adaptive ratio (+/- 50 ppm) for zero clock drift           |
-|    * Bit-depth converters (16-bit PCM, 24-bit packed, 32-bit Float) with TPDF Dithering                 |
-|    * ITU-R BS.775 Channel Matrix (Mono, Stereo, 5.1 surround downmix/upmix, arbitrary weights)          |
-|    * Per-route Volume Faders (0.0 to 2.0 / +6dB) with buffer-linear anti-click interpolation            |
-|    * Soft-knee Peak Saturation limiter                                                                  |
-|    * Quality Mode Resolvers ("Auto worst source", "Auto best source", Manual)                           |
-|  - Serialization Engine: Strongly typed JSON import/export matching schema                              |
-|  - SPSC Lock-Free Circular Ring Buffers with 64-byte cache-line padding                                 |
-+---------------------------------------------------------------------------------------------------------+
-                                                     |
-                                                     v
-+---------------------------------------------------------------------------------------------------------+
-|                                       NodeAudioRepeater.Engine                                          |
-|  - Windows Core Audio / WASAPI Driver Interop (NAudio.Wasapi / COM interop)                             |
-|  - WASAPI Exclusive Mode (1-3ms latency, 64-128 frames) with buffer alignment fallback                   |
-|  - WASAPI Low-Latency Shared Mode (IAudioClient3) with shared system audio fallback                     |
-|  - Event-Driven audio callback streaming loop with MMCSS Pro Audio thread priority (Priority 26)        |
-|  - IMMDeviceEnumerator discovery, IMMNotificationClient hotplug detection, and failover recovery        |
-+---------------------------------------------------------------------------------------------------------+
-                                                     |
-                                                     v
-+---------------------------------------------------------------------------------------------------------+
-|                                    tests/NodeAudioRepeater.Tests                                        |
-|  - Comprehensive 4-Tier Test Suite (Tiers 1-4) covering all features, boundaries, pairwise, scenarios    |
-+---------------------------------------------------------------------------------------------------------+
-```
-
----
+### Data & Control Flow for UI Modernization
+- **Theme & Controls (R1)**: Global resource dictionary in `App.xaml` provides custom dark `ControlTemplate` for `ComboBox` and unified DAW styling for `Slider`, `RadioButton`, `TextBox`, `ScrollBar`, and `Peak VU Meter`.
+- **Interactive Audio Device Routing (R2)**: `NodeViewModel` exposes device selection collections and current selected device. Selection changes trigger graph modification signals to `DesktopAudioService` / `AudioGraphEngine`. `AudioGraphEngine.SynchronizeStreamClients()` detects device ID or format changes, safely swapping out the running stream client without stopping the overall engine or dropping unrelated routes.
+- **Responsive Layout & Canvas Navigation (R3)**: `MainWindow.xaml` toolbar uses `WrapPanel` grouping into 6 responsive clusters. `GraphCanvas` is mounted in a clipped viewport Grid with `TransformGroup` (`ScaleTransform` clamped [0.5, 2.0] and `TranslateTransform`). Mouse wheel handles cursor-anchored zoom; middle-click/space/background drag handles smooth pan. DSL/Table `GridSplitter` columns are protected with `MinWidth="320"` and `MinWidth="420"`.
 
 ## Feature Inventory
-Every feature identified during the Survey phase is mapped to a concrete milestone below:
-
 | # | Feature | Description | Milestone | Source |
 |---|---------|-------------|-----------|--------|
-| 1 | WASAPI Device Discovery | Enumerate active capture/render endpoints, friendly names, IDs, and formats | M1 | Survey R1 |
-| 2 | WASAPI Exclusive Streaming | Ultra-low-latency exclusive capture/render bypassing Windows audio engine | M1 | Survey R1 |
-| 3 | WASAPI Shared Streaming | Low-latency shared mode capture/render via `IAudioClient3` for compatibility | M1 | Survey R1 |
-| 4 | Configurable Hardware Buffers | Real hardware buffer frame sizes (64, 128, 256, 512 frames) with alignment fallback | M1 | Survey R1 |
-| 5 | Event-Driven Streaming Loop | Kernel-signaled event callback loops with MMCSS Pro Audio thread prioritization | M1 | Survey R1 |
-| 6 | Device Invalidation Recovery | Hotplug notification client and automatic recovery from `AUDCLNT_E_DEVICE_INVALIDATED` | M1 | Survey R1 |
-| 7 | Canonical Float32 DSP Pipeline | Standardized internal 32-bit floating-point processing with SIMD operations | M2 | Survey R1 |
-| 8 | High-Fidelity Sinc Resampler | Polyphase Kaiser-windowed sinc resampler for 44.1k, 48k, 96k, 192k | M2 | Survey R1 |
-| 9 | Closed-Loop Drift Compensation | PI watermark regulation adjusting resampler ratio by $\pm 50\text{ ppm}$ for zero drift | M2 | Survey R1 |
-| 10 | Bit-Depth Conversion & Dither | 16-bit PCM, 24-bit packed, 32-bit float converters with TPDF dither | M2 | Survey R1 |
-| 11 | Channel Matrix Downmix/Upmix | ITU-R BS.775 matrixing for mono, stereo, surround, and custom channel weights | M2 | Survey R1 |
-| 12 | Anti-Click Volume Fader | Faders 0.0 to 2.0 (+6dB) with frame-by-frame linear interpolation & soft knee limiter | M2 | Survey R1 |
-| 13 | Quality Mode Engine | Automatic format resolution: Manual, "Auto (worst source)", "Auto (best source)" | M2 | Survey R1 |
-| 14 | M:N Routing Graph Model | Directed Acyclic Graph supporting multi-source mixing, splitting, and repeating | M3 | Survey R2 |
-| 15 | Lock-Free RCU Plan Swapping | Dynamic topology mutations during live playback via atomic pointer exchange | M3 | Survey R2 |
-| 16 | Lock-Free SPSC Ring Buffers | Single-producer single-consumer circular buffers with cache-line padding | M3 | Survey R2 |
-| 17 | JSON Configuration Persistence | Full serialization and deserialization of graph topology and settings to/from JSON | M3 | Survey R2 |
-| 18 | Interactive Node Graph Canvas | Draggable nodes, port indicators, pan/zoom, grid snapping, and selection marquee | M4 | Survey R3 |
-| 19 | Visual Cable Rendering | Cubic Bézier and straight wire routing with inline mini-faders and hover effects | M4 | Survey R3 |
-| 20 | Real-Time Decoupled Meters | RMS & Peak decibel meters (-60dB to +6dB) with latched clip hold at 60 FPS | M4 | Survey R3 |
-| 21 | Tabular Route Editor | Ergonomic DataGrid view for batch inspection, multi-row editing, mute/gain scaling | M4 | Survey R3 |
-| 22 | Structured String DSL Editor | Domain Specific Language with formal EBNF grammar, linter, and autocomplete | M4 | Survey R3 |
-| 23 | Two-Way Synchronization Engine | Real-time bi-directional sync with origin tagging and re-entrancy suppression tokens | M4 | Survey R3 |
-| 24 | Comprehensive E2E Test Suite | 4-Tier test suite (Tiers 1-4) with 100% test pass rate | M5 | Survey R4 |
-| 25 | Project Documentation | Complete documentation in `docs/` (architecture, audio pipeline, user guide, benchmarks)| M5 | Survey R4 |
-| 26 | Structured Git History | Clean incremental git commits for each completed milestone | M5 | Survey R4 |
-
----
+| F1 | Custom Dark ComboBox ControlTemplate | Full dark ControlTemplate for ComboBox & ComboBoxItem (#18181C/#222228, border #383844, vector chevron arrow, hover #2E2E3A, selection #00D2FF, dark popup with slim scrollbar) | M1 | survey_r1 |
+| F2 | DAW Slider & Fader Styling | 4px slim track, dark graphite thumb with cyan notch indicator, seamless volume adjustment | M1 | survey_r1 |
+| F3 | DAW Segmented Pill RadioButtons | Segmented pill toggle buttons for switching between Graph Canvas and String Table view modes | M1 | survey_r1 |
+| F4 | Dark TextBox Styling & Caret Fix | High-contrast CaretBrush (#00D2FF) and dark background (#141418) for DSL rule editor | M1 | survey_r1 |
+| F5 | Slim DAW ScrollBars | 6-7px dark thumb and track scrollbar style replacing 17px gray OS scrollbar | M1 | survey_r1 |
+| F6 | Peak VU Meter Full-Width Gradient | Correct peak meter width calculation to fill 100% of container with emerald->amber->red gradient | M1 | survey_r1 |
+| F7 | Input Node Capture Device Dropdown | Dropdown ComboBox on InputDeviceNode card displaying all available active capture devices | M2 | survey_r2 |
+| F8 | Output Node Render Device Dropdown | Dropdown ComboBox on OutputDeviceNode card displaying all available active render devices | M2 | survey_r2 |
+| F9 | Dynamic WASAPI Stream Client Reconfiguration | Dynamic client recreation in AudioGraphEngine when DeviceId or format changes on active node without app restart | M2 | survey_r2 |
+| F10 | Preset Device Resolution & Position Restore | Restoring portable device resolutions and node (X,Y) coordinates during preset load | M2 | survey_r2 |
+| F11 | Device Hotplug Synchronization | Subscribing to device added/removed/state changed events to keep device lists fresh | M2 | survey_r2 |
+| F12 | Responsive Toolbar with WrapPanel | 6 logical clusters in WrapPanel preventing button and badge truncation from 900x600 to 4K | M3 | survey_r3 |
+| F13 | Canvas Zoom & Pan Transforms | ScaleTransform (0.5x to 2.0x) and TranslateTransform with cursor-anchored wheel zoom and drag-to-pan | M3 | survey_r3 |
+| F14 | Floating Canvas Zoom HUD | Zoom controls (+, -, %, 1:1 reset) on canvas overlay | M3 | survey_r3 |
+| F15 | Safe GridSplitter MinWidth Constraints | MinWidth="320" on DSL Editor and MinWidth="420" on Route Table preventing zero-width collapse | M3 | survey_r3 |
+| F16 | Regression & Integration Verification | 100% passing tests (existing 365 + new targeted tests) across all modules | M4 | survey_tests |
 
 ## Milestones
-
 | # | Name | Scope | Dependencies | Status |
 |---|------|-------|-------------|--------|
-| **M1** | Audio Hardware Abstraction & WASAPI Engine | Solution setup (`NodeAudioRepeater.sln`, `Core`, `Engine`), WASAPI Exclusive & Shared streaming, buffer configuration (64–512 frames), event-driven audio loop with MMCSS priority, device discovery and hotplug recovery | None | DONE (`daab62b`, 169/169 tests pass) |
-| **M2** | Real-Time Audio DSP & Format Pipeline | Canonical Float32 DSP, polyphase Kaiser sinc resampler (44.1k–192k), closed-loop PI watermark regulation, bit-depth converters (16/24/32) with TPDF dither, channel matrix (ITU-R BS.775), anti-click volume faders (0.0–2.0), quality modes (Auto worst, Auto best, Manual) | M1 | DONE (`e53c67a`, 272/272 tests pass) |
-| **M3** | Dynamic M:N Routing Graph & JSON Serialization | SSoT `AudioRoutingGraphModel`, multi-in/multi-out DAG, lock-free RCU plan compiler & atomic pointer swap, cache-line padded SPSC ring buffers, zero-allocation audio invariants, JSON serialization engine | M2 | PLANNED |
-| **M4** | Modern Minimalist Dual-View UI | `NodeAudioRepeater.App` (WPF .NET 10), interactive Node Graph Canvas (draggable nodes, bezier cables, faders, meters), Tabular DataGrid view, String DSL editor with EBNF parser & live linter, Two-Way GraphSyncCoordinator with suppression tokens | M3 | PLANNED |
-| **M5** | Integration, E2E Test Suite Pass & Documentation | Pass 100% of the 4-tier E2E test suite (Tiers 1-4), generate complete documentation in `docs/`, verify incremental git commit history across all milestones | M4, E2E Test Suite | PLANNED |
-
----
+| M1 | Premium Dark DAW Theme & Custom ComboBox | ComboBox ControlTemplate, DAW Sliders, Pill RadioButtons, TextBox caret, ScrollBar, Peak VU meter | None | IN_PROGRESS |
+| M2 | Interactive Device Selection on Nodes & Dynamic WASAPI | Node card ComboBoxes, AudioGraphEngine client swap, preset resolution, hotplug | M1 | PLANNED |
+| M3 | Responsive Layout, Canvas Zoom & Pan, Safe Splitter | WrapPanel toolbar, Canvas Zoom & Pan matrix, HUD, MinWidth protections | M1 | PLANNED |
+| M4 | Final Integration, 100% Test Pass & Hardening | Full test run, adversarial testing, edge cases, preset verification | M1, M2, M3 | PLANNED |
 
 ## Interface Contracts
 
-### `NodeAudioRepeater.Engine` ↔ `NodeAudioRepeater.Core`
-- **Audio Device Endpoints:**
-  ```csharp
-  public record AudioDeviceInfo(string Id, string Name, bool IsCapture, AudioFormat DefaultFormat, bool SupportsExclusive);
-  public interface IAudioDeviceEnumerator {
-      IReadOnlyList<AudioDeviceInfo> GetActiveDevices(bool capture);
-      event EventHandler<DeviceStateChangedEventArgs> DeviceStateChanged;
-  }
-  ```
-- **Streaming Client:**
-  ```csharp
-  public interface IAudioStreamClient : IDisposable {
-      AudioDeviceInfo Device { get; }
-      AudioStreamConfig Config { get; }
-      bool IsRunning { get; }
-      void Start(AudioCallback callback);
-      void Stop();
-  }
-  public delegate void AudioCallback(Span<float> buffer, int frameCount, int channelCount);
-  ```
+### NodeViewModel ↔ AudioDeviceInfo
+- `ObservableCollection<AudioDeviceInfo> AvailableCaptureDevices`: Populated with active capture endpoints.
+- `ObservableCollection<AudioDeviceInfo> AvailableRenderDevices`: Populated with active render endpoints.
+- `AudioDeviceInfo? SelectedDevice`: Selected endpoint. Setting updates `DeviceId`, `DeviceDisplayName`, and triggers `OnChanged`.
+- `bool IsInputDevice`: True when node represents a capture hardware input.
+- `bool IsOutputDevice`: True when node represents a render hardware output.
+- `bool IsMixerNode`: True when node represents an internal mixer/passthrough node.
 
-### `NodeAudioRepeater.Core` ↔ `NodeAudioRepeater.App`
-- **Graph Model & Mutations:**
-  ```csharp
-  public interface IAudioRoutingGraph {
-      IReadOnlyList<AudioNode> Nodes { get; }
-      IReadOnlyList<RouteLink> Links { get; }
-      void AddNode(AudioNode node);
-      void RemoveNode(string nodeId);
-      void Connect(string sourceNodeId, string targetNodeId, RouteParameters parameters);
-      void Disconnect(string linkId);
-      void SetVolume(string entityId, float volume);
-      void SetMute(string entityId, bool muted);
-      GraphExecutionPlan CompileExecutionPlan();
-  }
-  ```
-- **Two-Way Synchronization:**
-  ```csharp
-  public enum OriginSource { Canvas, DslEditor, TableEditor, FileIo, Engine }
-  public interface IGraphSyncCoordinator {
-      IDisposable SuppressOrigin(OriginSource source);
-      void CommitDslText(string dslText);
-      string GenerateDslText();
-      void CommitJson(string json);
-      string GenerateJson();
-  }
-  ```
+### AudioGraphEngine ↔ IAudioStreamClient
+- `SynchronizeStreamClients()`: Must inspect `client.Device.Id != node.DeviceId` or `client.Device.Format != node.DeviceFormat`.
+- If mismatched, existing client is disposed (`client.Dispose()`), removed from `_activeClients`, and a new client is instantiated via `_clientFactory(devInfo, node.StreamConfig)` and started.
 
----
+### Viewport ↔ GraphCanvas Transform
+- `TransformGroup`: `ScaleTransform` (`ScaleX`, `ScaleY`) and `TranslateTransform` (`X`, `Y`).
+- Zoom factor clamped to `[0.5, 2.0]`.
+- Translation update formula on zoom:
+  $T_{x, new} = x_s - (x_s - T_{x, old}) \cdot \frac{S_{new}}{S_{old}}$
+  $T_{y, new} = y_s - (y_s - T_{y, old}) \cdot \frac{S_{new}}{S_{old}}$
+- Logical coordinates returned by `e.GetPosition(GraphCanvas)` remain invariant.
 
 ## Code Layout
-```
-audio_routing_desktop_app/
-├── NodeAudioRepeater.sln
-├── src/
-│   ├── NodeAudioRepeater.Core/
-│   │   ├── Models/               (AudioNode, RouteLink, AudioFormat, QualityMode, EngineConfig)
-│   │   ├── Dsp/                  (SincResampler, WatermarkController, BitDepthConverter, ChannelMatrix, VolumeSmoother, Dither)
-│   │   ├── Graph/                (AudioRoutingGraphModel, GraphExecutionPlan, GraphSyncCoordinator)
-│   │   ├── Buffers/              (LockFreeSpscRingBuffer, AudioSpanPool)
-│   │   ├── Dsl/                  (DslParser, DslAst, DslLinter, DslFormatter)
-│   │   └── Serialization/        (ConfigurationSerializer, ConfigurationModel)
-│   ├── NodeAudioRepeater.Engine/
-│   │   ├── Wasapi/               (WasapiAudioClient, WasapiStreamClient, DeviceEnumerator, EventSync)
-│   │   ├── AudioThread/          (AudioWorkerThread, MmcssPriority)
-│   │   └── Interop/              (NativeMethods, AudioClientExtensions)
-│   └── NodeAudioRepeater.App/
-│       ├── App.xaml, App.xaml.cs
-│       ├── MainWindow.xaml, MainWindow.xaml.cs
-│       ├── ViewModels/           (MainViewModel, NodeCanvasViewModel, TableViewModel, DslEditorViewModel)
-│       ├── Controls/             (NodeCanvasControl, DraggableNodeControl, BezierCableControl, AudioMeterControl, VolumeFaderControl)
-│       ├── Converters/           (DecibelConverter, QualityModeConverter, WireStyleConverter)
-│       └── Themes/               (DarkProTheme.xaml, Styles.xaml)
-├── tests/
-│   └── NodeAudioRepeater.Tests/
-│       ├── Tier1_Feature/        (WasapiTests, ResamplerTests, VolumeTests, MatrixTests, DslTests)
-│       ├── Tier2_Boundary/       (BufferBoundaryTests, ExtremeSampleRateTests, ExtremeGainTests)
-│       ├── Tier3_Pairwise/       (DslToCanvasTests, VolumeUnderLoadTests, QualityModeResolutionTests)
-│       └── Tier4_Scenarios/      (StreamingGamingScenarioTests, MultiZoneRepeaterTests, FailoverTests)
-└── docs/
-    ├── architecture.md
-    ├── audio-pipeline.md
-    ├── user-guide.md
-    └── benchmarks.md
-```
+- `src/NodeAudioRepeater.App/App.xaml`: Global dark theme resources, brushes, and control templates.
+- `src/NodeAudioRepeater.App/MainWindow.xaml`: Layout, responsive toolbar, canvas viewport, node card templates, splitters.
+- `src/NodeAudioRepeater.App/MainWindow.xaml.cs`: Mouse interaction handlers for Zoom & Pan and node dragging.
+- `src/NodeAudioRepeater.App/ViewModels/NodeViewModel.cs`: Node card properties, device selection, peak level calculations.
+- `src/NodeAudioRepeater.App/ViewModels/MainViewModel.cs`: Device collections, zoom commands, preset loading resolution.
+- `src/NodeAudioRepeater.Engine/Graph/AudioGraphEngine.cs`: Dynamic stream client lifecycle synchronization.
+- `tests/NodeAudioRepeater.Tests/App/`: UI, ViewModel, Zoom & Pan, and Theme unit tests.
+- `tests/NodeAudioRepeater.Tests/Engine/`: AudioGraphEngine dynamic reconfiguration tests.
