@@ -79,11 +79,129 @@
             </Setter>
         </Style>
 
+        <!-- Dark DAW CheckBox Style -->
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#F4F4F5"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="checkBoxBorder"
+                                    Width="15" Height="15"
+                                    CornerRadius="3"
+                                    Background="#18181C"
+                                    BorderBrush="#525266"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True">
+                                <Path x:Name="checkMark"
+                                      Data="M 2 7 L 6 11 L 12 3"
+                                      Stroke="#000000"
+                                      StrokeThickness="2"
+                                      Visibility="Collapsed"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center"/>
+                            </Border>
+                            <ContentPresenter Margin="6,0,0,0"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              RecognizesAccessKey="True"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="#00D2FF"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="checkBoxBorder" Property="Background" Value="#00D2FF"/>
+                                <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="#00D2FF"/>
+                                <Setter TargetName="checkMark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark DAW ContextMenu & MenuItem Styles -->
+        <Style TargetType="Separator">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="4,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Border Height="1" Background="#32323D" SnapsToDevicePixels="True"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ContextMenu">
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Grid.IsSharedSizeScope" Value="True"/>
+            <Setter Property="HasDropShadow" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border x:Name="Border"
+                                Background="#18181C"
+                                BorderBrush="#383844"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="4"
+                                SnapsToDevicePixels="True">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="14" ShadowDepth="4" Direction="270" Opacity="0.55" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="MenuItem">
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="Foreground" Value="#F4F4F5"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="templateRoot"
+                                Background="Transparent"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter ContentSource="Header"
+                                              RecognizesAccessKey="True"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="templateRoot" Property="Background" Value="#2E2E3A"/>
+                                <Setter Property="Foreground" Value="#00D2FF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- =================================================================== -->
         <!-- MILESTONE M1: SLIM DAW SCROLLBAR (GLOBAL & POPUP COMPONENT)        -->
         <!-- =================================================================== -->
 
-        <!-- Page Scroll RepeatButton (Transparent track background) -->
         <Style x:Key="DawScrollBarPageButtonStyle" TargetType="RepeatButton">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -100,7 +218,6 @@
             </Setter>
         </Style>
 
-        <!-- Slim ScrollBar Thumb Template -->
         <Style x:Key="DawScrollBarThumbStyle" TargetType="Thumb">
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="IsTabStop" Value="False"/>
@@ -124,12 +241,10 @@
             </Setter>
         </Style>
 
-        <!-- Global Slim ScrollBar Style (Width: 7px, Height: 7px) -->
         <Style TargetType="ScrollBar">
             <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Style.Triggers>
-                <!-- Vertical ScrollBar -->
                 <Trigger Property="Orientation" Value="Vertical">
                     <Setter Property="Width" Value="7"/>
                     <Setter Property="MinHeight" Value="24"/>
@@ -158,7 +273,6 @@
                         </Setter.Value>
                     </Setter>
                 </Trigger>
-                <!-- Horizontal ScrollBar -->
                 <Trigger Property="Orientation" Value="Horizontal">
                     <Setter Property="Height" Value="7"/>
                     <Setter Property="MinWidth" Value="24"/>
@@ -221,18 +335,15 @@
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <!-- Hover state: #2E2E3A -->
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ItemBorder" Property="Background" Value="#2E2E3A"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
-                            <!-- Selected state: #242834 with #00D2FF accent border -->
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="ItemBorder" Property="Background" Value="#242834"/>
                                 <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#00D2FF"/>
                                 <Setter Property="Foreground" Value="#00D2FF"/>
                             </Trigger>
-                            <!-- Selected + Hover -->
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
                                     <Condition Property="IsSelected" Value="True"/>
@@ -242,7 +353,6 @@
                                 <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#00D2FF"/>
                                 <Setter Property="Foreground" Value="#00D2FF"/>
                             </MultiTrigger>
-                            <!-- Disabled state -->
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.4"/>
                             </Trigger>
@@ -268,7 +378,6 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <!-- Clean Vector Chevron Path (M 0 0 L 4 4 L 8 0) -->
                     <Path x:Name="arrow"
                           Grid.Column="1"
                           Data="M 0 0 L 4 4 L 8 0"
@@ -284,19 +393,16 @@
                 </Grid>
             </Border>
             <ControlTemplate.Triggers>
-                <!-- Hover highlight -->
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="templateRoot" Property="Background" Value="#262630"/>
                     <Setter TargetName="templateRoot" Property="BorderBrush" Value="#525266"/>
                     <Setter TargetName="arrow" Property="Stroke" Value="#F4F4F5"/>
                 </Trigger>
-                <!-- Checked (Popup Open) -->
                 <Trigger Property="IsChecked" Value="True">
                     <Setter TargetName="templateRoot" Property="Background" Value="#1E1E26"/>
                     <Setter TargetName="templateRoot" Property="BorderBrush" Value="#00D2FF"/>
                     <Setter TargetName="arrow" Property="Stroke" Value="#00D2FF"/>
                 </Trigger>
-                <!-- Disabled -->
                 <Trigger Property="IsEnabled" Value="False">
                     <Setter TargetName="templateRoot" Property="Opacity" Value="0.4"/>
                 </Trigger>
@@ -366,7 +472,6 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
                         <Grid x:Name="templateRoot" SnapsToDevicePixels="True">
-                            <!-- ToggleButton covering entire background -->
                             <ToggleButton x:Name="toggleButton"
                                           Background="{TemplateBinding Background}"
                                           BorderBrush="{TemplateBinding BorderBrush}"
@@ -376,7 +481,6 @@
                                           IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                                           Template="{StaticResource DarkComboBoxToggleButtonTemplate}"/>
 
-                            <!-- Selection Display: ContentPresenter with IsHitTestVisible="False" -->
                             <ContentPresenter x:Name="contentPresenter"
                                               Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
@@ -388,7 +492,6 @@
                                               IsHitTestVisible="False"
                                               SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
 
-                            <!-- Dropdown Window (Popup) with DropShadow Protection -->
                             <Popup x:Name="PART_Popup"
                                    AllowsTransparency="True"
                                    IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
@@ -426,11 +529,9 @@
                             </Popup>
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <!-- Keyboard focus outline -->
                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                 <Setter TargetName="toggleButton" Property="BorderBrush" Value="#00D2FF"/>
                             </Trigger>
-                            <!-- Empty items height placeholder -->
                             <Trigger Property="HasItems" Value="False">
                                 <Setter TargetName="dropDownBorder" Property="Height" Value="40"/>
                             </Trigger>
@@ -446,7 +547,6 @@
             </Setter>
         </Style>
 
-        <!-- Compact DAW ComboBox Style for Node Cards (Height: 22px, FontSize: 10px) -->
         <Style x:Key="DawCompactComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
             <Setter Property="Height" Value="22"/>
             <Setter Property="FontSize" Value="10"/>
@@ -471,7 +571,6 @@
                                 BorderThickness="1"
                                 CornerRadius="2"
                                 SnapsToDevicePixels="True">
-                            <!-- Center Cyan Indicator Notch -->
                             <Rectangle Width="2" Height="10"
                                        Fill="#00D2FF"
                                        HorizontalAlignment="Center"
@@ -501,14 +600,12 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
                         <Grid VerticalAlignment="Center">
-                            <!-- 4px Slim Recessed Track -->
                             <Border Height="4"
                                     Background="#141418"
                                     BorderBrush="#32323D"
                                     BorderThickness="1"
                                     CornerRadius="2"
                                     Margin="5,0"/>
-                            <!-- Track & Thumb -->
                             <Track x:Name="PART_Track">
                                 <Track.Thumb>
                                     <Thumb Style="{StaticResource DawSliderThumbStyle}"/>

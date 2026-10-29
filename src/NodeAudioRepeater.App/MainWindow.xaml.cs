@@ -23,6 +23,8 @@ public partial class MainWindow : Window
     private Point _panStartMousePos;
     private Point _panStartTranslate;
 
+    private bool _isMinimapDragging;
+
     public MainViewModel ViewModel => _viewModel;
 
     public MainWindow() : this(null)
@@ -36,6 +38,8 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         SyncTransformsFromViewModel();
+
+        Loaded += OnMainWindowLoaded;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -44,6 +48,34 @@ public partial class MainWindow : Window
                 _viewModel.Dispose();
             }
         };
+    }
+
+    private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (CanvasViewport.ActualWidth > 0 && CanvasViewport.ActualHeight > 0)
+        {
+            _viewModel.ViewportWidth = CanvasViewport.ActualWidth;
+            _viewModel.ViewportHeight = CanvasViewport.ActualHeight;
+        }
+
+        if (_viewModel.StartMinimized)
+        {
+            WindowState = WindowState.Minimized;
+        }
+
+        if (_viewModel.AutoStartEngineOnLaunch && !_viewModel.IsRunning)
+        {
+            _viewModel.StartEngine();
+        }
+    }
+
+    private void OnCanvasViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
+        {
+            _viewModel.ViewportWidth = e.NewSize.Width;
+            _viewModel.ViewportHeight = e.NewSize.Height;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -82,7 +114,7 @@ public partial class MainWindow : Window
     {
         while (source != null)
         {
-            if (source is Slider or ComboBox or ComboBoxItem or TextBoxBase or ButtonBase or Thumb)
+            if (source is Slider or ComboBox or ComboBoxItem or TextBoxBase or ButtonBase or Thumb or CheckBox)
                 return true;
             if (source is Visual || source is System.Windows.Media.Media3D.Visual3D)
                 source = VisualTreeHelper.GetParent(source);
@@ -94,12 +126,12 @@ public partial class MainWindow : Window
 
     private void OnNodeMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed && sender is FrameworkElement fe && fe.DataContext is NodeViewModel node)
+        if (sender is FrameworkElement fe && fe.DataContext is NodeViewModel node)
         {
             foreach (var n in _viewModel.Nodes) n.IsSelected = false;
             node.IsSelected = true;
 
-            if (IsInteractiveChildControl(e.OriginalSource as DependencyObject))
+            if (e.LeftButton != MouseButtonState.Pressed || IsInteractiveChildControl(e.OriginalSource as DependencyObject))
             {
                 return;
             }
@@ -204,6 +236,40 @@ public partial class MainWindow : Window
         PendingCablePath.Data = geometry;
     }
 
+    private void OnMinimapMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            _isMinimapDragging = true;
+            Point pos = e.GetPosition(MinimapCanvas);
+            _viewModel.CenterViewportOnMinimapPoint(pos.X, pos.Y);
+            SyncTransformsFromViewModel();
+            MinimapCanvas.CaptureMouse();
+            e.Handled = true;
+        }
+    }
+
+    private void OnMinimapMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_isMinimapDragging && e.LeftButton == MouseButtonState.Pressed)
+        {
+            Point pos = e.GetPosition(MinimapCanvas);
+            _viewModel.CenterViewportOnMinimapPoint(pos.X, pos.Y);
+            SyncTransformsFromViewModel();
+            e.Handled = true;
+        }
+    }
+
+    private void OnMinimapMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isMinimapDragging)
+        {
+            _isMinimapDragging = false;
+            MinimapCanvas.ReleaseMouseCapture();
+            e.Handled = true;
+        }
+    }
+
     private void OnCanvasMouseWheel(object sender, MouseWheelEventArgs e)
     {
         Point cursorViewportPos = e.GetPosition(CanvasViewport);
@@ -260,7 +326,7 @@ public partial class MainWindow : Window
 
     private void OnCanvasMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_draggedPin != null)
+        if (_draggedPin != null && e.LeftButton == MouseButtonState.Pressed)
         {
             _draggedPin = null;
             _viewModel.PendingConnectionSource = null;
@@ -268,8 +334,11 @@ public partial class MainWindow : Window
             _viewModel.StatusMessage = "Соединение отменено.";
         }
 
-        foreach (var n in _viewModel.Nodes) n.IsSelected = false;
-        foreach (var c in _viewModel.Connections) c.IsSelected = false;
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            foreach (var n in _viewModel.Nodes) n.IsSelected = false;
+            foreach (var c in _viewModel.Connections) c.IsSelected = false;
+        }
     }
 
     private void OnCanvasMouseMove(object sender, MouseEventArgs e)
@@ -294,20 +363,38 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement fe && fe.DataContext is ConnectionViewModel conn)
         {
-            if (e.RightButton == MouseButtonState.Pressed)
-            {
-                _viewModel.Connections.Remove(conn);
-                conn.SourcePin.IsConnected = false;
-                conn.TargetPin.IsConnected = false;
-                _viewModel.SyncGraphToDslAndTable();
-                _viewModel.StatusMessage = "Соединение удалено.";
-                e.Handled = true;
-            }
-            else
-            {
-                foreach (var c in _viewModel.Connections) c.IsSelected = false;
-                conn.IsSelected = true;
-            }
+            foreach (var c in _viewModel.Connections) c.IsSelected = false;
+            conn.IsSelected = true;
+        }
+    }
+
+    private void OnToggleConnectionMuteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
+        {
+            conn.IsMuted = !conn.IsMuted;
+            _viewModel.StatusMessage = conn.IsMuted ? "Маршрут заглушен (Mute)." : "Маршрут включен.";
+        }
+    }
+
+    private void OnResetConnectionVolumeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
+        {
+            conn.Volume = 1.0f;
+            _viewModel.StatusMessage = "Громкость маршрута сброшена на 100%.";
+        }
+    }
+
+    private void OnDeleteConnectionMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
+        {
+            _viewModel.Connections.Remove(conn);
+            conn.SourcePin.IsConnected = false;
+            conn.TargetPin.IsConnected = false;
+            _viewModel.SyncGraphToDslAndTable();
+            _viewModel.StatusMessage = "Соединение удалено.";
         }
     }
 
@@ -315,9 +402,7 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement fe && fe.DataContext is NodeViewModel node)
         {
-            node.IsSelected = true;
-            _viewModel.DeleteSelected();
-            _viewModel.StatusMessage = $"Узел '{node.Name}' удален.";
+            _viewModel.RemoveNode(node);
         }
     }
 }
