@@ -19,34 +19,26 @@
             <RowDefinition Height="Auto"/> <!-- Status Bar -->
         </Grid.RowDefinitions>
 
-        <!-- TOP TOOLBAR -->
-        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="16,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/> <!-- Logo / Title -->
-                    <ColumnDefinition Width="Auto"/> <!-- Engine Playback -->
-                    <ColumnDefinition Width="Auto"/> <!-- Master Buffer / Latency -->
-                    <ColumnDefinition Width="*"/>    <!-- Spacer -->
-                    <ColumnDefinition Width="Auto"/> <!-- View Mode Switcher -->
-                    <ColumnDefinition Width="Auto"/> <!-- Actions / Presets -->
-                </Grid.ColumnDefinitions>
+        <!-- TOP TOOLBAR (Responsive WrapPanel with 6 Logical Clusters) -->
+        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="16,8">
+            <WrapPanel x:Name="ToolbarWrapPanel" Orientation="Horizontal" VerticalAlignment="Center">
 
-                <!-- App Brand -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,24,0">
+                <!-- Cluster 1: App Brand -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,20,4">
                     <Border Width="28" Height="28" CornerRadius="6" Background="{StaticResource AccentCyanBrush}" Margin="0,0,10,0">
                         <TextBlock Text="▲" Foreground="#000000" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
-                    <StackPanel>
+                    <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="NODE AUDIO REPEATER" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}"/>
                         <TextBlock Text="Windows WASAPI Low-Latency Engine" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
                     </StackPanel>
                 </StackPanel>
 
-                <!-- Play / Stop Button -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
+                <!-- Cluster 2: Engine Playback -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,18,4">
                     <Button Command="{Binding TogglePlaybackCommand}"
                             Background="{Binding EngineStatusColor}"
-                            Foreground="#000000" FontWeight="Bold" FontSize="12" Padding="14,8" Margin="0,0,10,0">
+                            Foreground="#000000" FontWeight="Bold" FontSize="12" Padding="14,7">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="{Binding IsRunning, Converter={StaticResource BooleanToVisibilityConverter}, ConverterParameter=Inverse}" Visibility="Collapsed"/>
                             <TextBlock Text="{Binding PlaybackButtonText}"/>
@@ -54,15 +46,15 @@
                     </Button>
                 </StackPanel>
 
-                <!-- Latency & Hardware Buffer Size Controls -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
+                <!-- Cluster 3: Latency & Hardware Buffer Size Controls -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,18,4">
                     <TextBlock Text="Буфер аппаратный:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
-                    <ComboBox Width="130" Margin="0,0,10,0"
+                    <ComboBox Width="110" Margin="0,0,10,0"
                               ItemsSource="{Binding AvailableBufferSizes}"
                               SelectedItem="{Binding MasterBufferFrameSize, Mode=TwoWay}"/>
 
                     <!-- Latency Badge -->
-                    <Border Background="#1C2E2A" BorderBrush="{StaticResource AccentEmeraldBrush}" BorderThickness="1" CornerRadius="5" Padding="8,4">
+                    <Border Background="#1C2E2A" BorderBrush="{StaticResource AccentEmeraldBrush}" BorderThickness="1" CornerRadius="5" Padding="8,4" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="⚡ " Foreground="{StaticResource AccentEmeraldBrush}" FontSize="11"/>
                             <TextBlock Text="{Binding LatencyDisplay}" Foreground="{StaticResource AccentEmeraldBrush}" FontWeight="Bold" FontSize="11"/>
@@ -70,8 +62,8 @@
                     </Border>
                 </StackPanel>
 
-                <!-- View Mode Switcher -->
-                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                <!-- Cluster 4: View Mode Switcher -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,16,4">
                     <RadioButton Content="🗺 Карта маршрутизации" GroupName="ViewMode"
                                  IsChecked="{Binding IsNodeGraphView, Mode=OneWay}"
                                  Command="{Binding DataContext.ApplyDslCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -82,218 +74,317 @@
                                  Click="OnSelectStringTableView"/>
                 </StackPanel>
 
-                <!-- Node Adding & Presets -->
-                <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Cluster 5: Node Adding Actions -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4">
                     <Button Content="+ Вход" Command="{Binding AddInputNodeCommand}" Margin="0,0,4,0"/>
                     <Button Content="+ Повторитель" Command="{Binding AddRepeaterNodeCommand}" Margin="0,0,4,0"/>
-                    <Button Content="+ Выход" Command="{Binding AddOutputNodeCommand}" Margin="0,0,10,0"/>
+                    <Button Content="+ Выход" Command="{Binding AddOutputNodeCommand}"/>
+                </StackPanel>
+
+                <!-- Cluster 6: Presets & Template Reset -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,4">
                     <Button Content="💾 Сохранить" Command="{Binding SavePresetToFileCommand}" Margin="0,0,4,0"/>
                     <Button Content="📂 Загрузить" Command="{Binding LoadPresetFromFileCommand}" Margin="0,0,4,0"/>
                     <Button Content="🔄 Сброс" Command="{Binding LoadDefaultTemplateCommand}"/>
                 </StackPanel>
-            </Grid>
+            </WrapPanel>
         </Border>
 
         <!-- MAIN VIEW AREA -->
         <Grid Grid.Row="1">
-            <!-- 1. NODE GRAPH CANVAS VIEW -->
-            <Grid Visibility="{Binding IsNodeGraphView, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                    <Canvas x:Name="GraphCanvas" Width="2600" Height="2000"
-                            MouseDown="OnCanvasMouseDown">
+            <!-- 1. NODE GRAPH CANVAS VIEW (Clipped Viewport + Affine Transform Matrix + Floating Zoom HUD) -->
+            <Grid x:Name="CanvasViewport"
+                  ClipToBounds="True"
+                  Background="#121216"
+                  Visibility="{Binding IsNodeGraphView, Converter={StaticResource BooleanToVisibilityConverter}}"
+                  MouseWheel="OnCanvasMouseWheel"
+                  MouseDown="OnViewportMouseDown"
+                  MouseMove="OnViewportMouseMove"
+                  MouseUp="OnViewportMouseUp">
 
-                        <!-- Background Grid Dots/Lines -->
-                        <Canvas.Background>
-                            <DrawingBrush TileMode="Tile" Viewport="0,0,40,40" ViewportUnits="Absolute">
-                                <DrawingBrush.Drawing>
-                                    <DrawingGroup>
-                                        <GeometryDrawing Brush="#121216">
-                                            <GeometryDrawing.Geometry>
-                                                <RectangleGeometry Rect="0,0,40,40"/>
-                                            </GeometryDrawing.Geometry>
-                                        </GeometryDrawing>
-                                        <GeometryDrawing Brush="#1C1C24">
-                                            <GeometryDrawing.Geometry>
-                                                <EllipseGeometry Center="20,20" RadiusX="1" RadiusY="1"/>
-                                            </GeometryDrawing.Geometry>
-                                        </GeometryDrawing>
-                                    </DrawingGroup>
-                                </DrawingBrush.Drawing>
-                            </DrawingBrush>
-                        </Canvas.Background>
+                <Canvas x:Name="GraphCanvas" Width="2600" Height="2000"
+                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                        MouseDown="OnCanvasMouseDown"
+                        MouseMove="OnCanvasMouseMove"
+                        MouseUp="OnCanvasMouseUp">
+                    <Canvas.RenderTransform>
+                        <TransformGroup x:Name="CanvasTransformGroup">
+                            <ScaleTransform x:Name="CanvasScaleTransform"
+                                            ScaleX="{Binding CanvasScale, Mode=TwoWay}"
+                                            ScaleY="{Binding CanvasScale, Mode=TwoWay}"/>
+                            <TranslateTransform x:Name="CanvasTranslateTransform"
+                                                X="{Binding CanvasTranslateX, Mode=TwoWay}"
+                                                Y="{Binding CanvasTranslateY, Mode=TwoWay}"/>
+                        </TransformGroup>
+                    </Canvas.RenderTransform>
 
-                        <!-- Connections (Wires) -->
-                        <ItemsControl ItemsSource="{Binding Connections}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <Canvas/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
-                                    <Path Data="{Binding BezierPathGeometry}"
-                                          Stroke="{StaticResource AccentCyanBrush}"
-                                          StrokeThickness="3"
-                                          Opacity="0.85"
-                                          Cursor="Hand"
-                                          MouseDown="OnConnectionMouseDown"/>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                    <!-- Background Grid Dots/Lines -->
+                    <Canvas.Background>
+                        <DrawingBrush TileMode="Tile" Viewport="0,0,40,40" ViewportUnits="Absolute">
+                            <DrawingBrush.Drawing>
+                                <DrawingGroup>
+                                    <GeometryDrawing Brush="#121216">
+                                        <GeometryDrawing.Geometry>
+                                            <RectangleGeometry Rect="0,0,40,40"/>
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                    <GeometryDrawing Brush="#1C1C24">
+                                        <GeometryDrawing.Geometry>
+                                            <EllipseGeometry Center="20,20" RadiusX="1" RadiusY="1"/>
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                </DrawingGroup>
+                            </DrawingBrush.Drawing>
+                        </DrawingBrush>
+                    </Canvas.Background>
 
-                        <!-- Pending Drag Cable (when user clicks pin and drags wire) -->
-                        <Path x:Name="PendingCablePath" Stroke="{StaticResource AccentAmberBrush}" StrokeThickness="2" StrokeDashArray="4 2" Visibility="Collapsed"/>
+                    <!-- Connections (Wires) -->
+                    <ItemsControl ItemsSource="{Binding Connections}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <Canvas/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
+                                <Path Data="{Binding BezierPathGeometry}"
+                                      Stroke="{StaticResource AccentCyanBrush}"
+                                      StrokeThickness="3"
+                                      Opacity="0.85"
+                                      Cursor="Hand"
+                                      MouseDown="OnConnectionMouseDown"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
-                        <!-- Nodes (Cards) -->
-                        <ItemsControl ItemsSource="{Binding Nodes}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <Canvas/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemContainerStyle>
-                                <Style TargetType="ContentPresenter">
-                                    <Setter Property="Canvas.Left" Value="{Binding X}"/>
-                                    <Setter Property="Canvas.Top" Value="{Binding Y}"/>
-                                </Style>
-                            </ItemsControl.ItemContainerStyle>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                    <Border Width="260" Background="{StaticResource CardBrush}"
-                                            BorderBrush="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
-                                            BorderThickness="1.5" CornerRadius="8"
-                                            MouseDown="OnNodeMouseDown"
-                                            MouseMove="OnNodeMouseMove"
-                                            MouseUp="OnNodeMouseUp">
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="12" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
-                                        </Border.Effect>
+                    <!-- Pending Drag Cable (when user clicks pin and drags wire) -->
+                    <Path x:Name="PendingCablePath"
+                          Stroke="{StaticResource AccentAmberBrush}"
+                          StrokeThickness="2"
+                          StrokeDashArray="4 2"
+                          IsHitTestVisible="False"
+                          Visibility="Collapsed"/>
 
-                                        <Grid Margin="10">
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/> <!-- Header -->
-                                                <RowDefinition Height="Auto"/> <!-- VU Meter -->
-                                                <RowDefinition Height="Auto"/> <!-- Pins & Device -->
-                                                <RowDefinition Height="Auto"/> <!-- Controls -->
-                                            </Grid.RowDefinitions>
+                    <!-- Nodes (Cards) -->
+                    <ItemsControl ItemsSource="{Binding Nodes}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <Canvas/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemContainerStyle>
+                            <Style TargetType="ContentPresenter">
+                                <Setter Property="Canvas.Left" Value="{Binding X}"/>
+                                <Setter Property="Canvas.Top" Value="{Binding Y}"/>
+                            </Style>
+                        </ItemsControl.ItemContainerStyle>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:NodeViewModel}">
+                                <Border Width="260" Background="{StaticResource CardBrush}"
+                                        BorderBrush="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
+                                        BorderThickness="1.5" CornerRadius="8"
+                                        MouseDown="OnNodeMouseDown"
+                                        MouseMove="OnNodeMouseMove"
+                                        MouseUp="OnNodeMouseUp">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="12" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
+                                    </Border.Effect>
 
-                                            <!-- Header -->
-                                            <Grid Grid.Row="0" Margin="0,0,0,8">
+                                    <Grid Margin="10">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/> <!-- Header -->
+                                            <RowDefinition Height="Auto"/> <!-- VU Meter -->
+                                            <RowDefinition Height="Auto"/> <!-- Pins & Device -->
+                                            <RowDefinition Height="Auto"/> <!-- Controls -->
+                                        </Grid.RowDefinitions>
+
+                                        <!-- Header -->
+                                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <Border HorizontalAlignment="Left" Background="#2C2C36" CornerRadius="4" Padding="6,2" Margin="0,0,0,4">
+                                                    <TextBlock Text="{Binding NodeType, Converter={StaticResource NodeTypeToBadgeTextConverter}}"
+                                                               Foreground="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
+                                                               FontSize="9" FontWeight="Bold"/>
+                                                </Border>
+                                                <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                                         Background="Transparent" BorderThickness="0"
+                                                         Foreground="{StaticResource TextPrimaryBrush}"
+                                                         FontWeight="Bold" FontSize="13"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="✕" Width="20" Height="20" Padding="0"
+                                                    Background="Transparent" BorderThickness="0" Foreground="#71717A"
+                                                    Click="OnDeleteNodeClick"/>
+                                        </Grid>
+
+                                        <!-- Live Peak VU Meter -->
+                                        <Border Grid.Row="1" Height="6" Margin="0,0,0,8" Background="#16161B" CornerRadius="2" ClipToBounds="True">
+                                            <Border HorizontalAlignment="Left"
+                                                    Width="{Binding PeakLevelWidth}"
+                                                    Background="{StaticResource DawPeakMeterBrush}"
+                                                    CornerRadius="2"/>
+                                        </Border>
+
+                                        <!-- Pins Area -->
+                                        <Grid Grid.Row="2" Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Input Pins (Left) -->
+                                            <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
+                                                            <Ellipse Width="10" Height="10" Fill="{StaticResource AccentCyanBrush}" Margin="0,0,6,0"/>
+                                                            <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <!-- Output Pins (Right) -->
+                                            <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
+                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
+                                                            <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                            <Ellipse Width="10" Height="10" Fill="{StaticResource AccentEmeraldBrush}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Grid>
+
+                                        <!-- Controls & Quality/Buffer Settings -->
+                                        <StackPanel Grid.Row="3">
+                                            <!-- Device Name / Role -->
+                                            <TextBlock Text="{Binding DeviceDisplayName}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
+
+                                            <!-- Input Capture Device Selector (F7) -->
+                                            <Grid Margin="0,0,0,6" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="Вход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                <ComboBox Grid.Column="1"
+                                                          Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding AvailableCaptureDevices}"
+                                                          SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+                                                          DisplayMemberPath="Name"/>
+                                            </Grid>
+
+                                            <!-- Output Render Device Selector (F8) -->
+                                            <Grid Margin="0,0,0,6" Visibility="{Binding IsOutputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="Выход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                <ComboBox Grid.Column="1"
+                                                          Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding AvailableRenderDevices}"
+                                                          SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+                                                          DisplayMemberPath="Name"/>
+                                            </Grid>
+
+                                            <!-- Volume Fader -->
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0">
-                                                    <Border HorizontalAlignment="Left" Background="#2C2C36" CornerRadius="4" Padding="6,2" Margin="0,0,0,4">
-                                                        <TextBlock Text="{Binding NodeType, Converter={StaticResource NodeTypeToBadgeTextConverter}}"
-                                                                   Foreground="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
-                                                                   FontSize="9" FontWeight="Bold"/>
-                                                    </Border>
-                                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
-                                                             Background="Transparent" BorderThickness="0"
-                                                             Foreground="{StaticResource TextPrimaryBrush}"
-                                                             FontWeight="Bold" FontSize="13"/>
-                                                </StackPanel>
-                                                <Button Grid.Column="1" Content="✕" Width="20" Height="20" Padding="0"
-                                                        Background="Transparent" BorderThickness="0" Foreground="#71717A"
-                                                        Click="OnDeleteNodeClick"/>
+                                                <TextBlock Grid.Column="0" Text="Громкость:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                                        Value="{Binding Volume, Mode=TwoWay}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" VerticalAlignment="Center" FontSize="10" FontWeight="Bold" Margin="6,0,0,0" Width="36" TextAlignment="Right"/>
                                             </Grid>
 
-                                            <!-- Live Peak VU Meter -->
-                                            <Border Grid.Row="1" Height="6" Margin="0,0,0,8" Background="#16161B" CornerRadius="2">
-                                                <Border HorizontalAlignment="Left"
-                                                        Width="{Binding PeakLevelWidth}"
-                                                        Background="{StaticResource DawPeakMeterBrush}"
-                                                        CornerRadius="2"/>
-                                            </Border>
-
-                                            <!-- Pins Area -->
-                                            <Grid Grid.Row="2" Margin="0,0,0,8">
+                                            <!-- Quality Mode Selector (For Repeaters / Mixers) -->
+                                            <Grid Margin="0,0,0,4" Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
-
-                                                <!-- Input Pins (Left) -->
-                                                <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                            <StackPanel Orientation="Horizontal" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                                <Ellipse Width="10" Height="10" Fill="{StaticResource AccentCyanBrush}" Margin="0,0,6,0"/>
-                                                                <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                            </StackPanel>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-
-                                                <!-- Output Pins (Right) -->
-                                                <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                                <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                                <Ellipse Width="10" Height="10" Fill="{StaticResource AccentEmeraldBrush}"/>
-                                                            </StackPanel>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
+                                                <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                <ComboBox Grid.Column="1"
+                                                          Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding DataContext.AvailableQualityModes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
                                             </Grid>
 
-                                            <!-- Controls & Quality/Buffer Settings -->
-                                            <StackPanel Grid.Row="3">
-                                                <!-- Device Name / Role -->
-                                                <TextBlock Text="{Binding DeviceDisplayName}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
-
-                                                <!-- Volume Fader -->
-                                                <Grid Margin="0,0,0,6">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Громкость:" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                    <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
-                                                            Value="{Binding Volume, Mode=TwoWay}"/>
-                                                    <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" FontSize="10" FontWeight="Bold" Margin="6,0,0,0" Width="36" TextAlignment="Right"/>
-                                                </Grid>
-
-                                                <!-- Quality Mode Selector (For Repeaters) -->
-                                                <Grid Margin="0,0,0,4">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Качество:" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                    <ComboBox Grid.Column="1"
-                                                              Style="{StaticResource DawCompactComboBoxStyle}"
-                                                              ItemsSource="{Binding DataContext.AvailableQualityModes, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                              SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
-                                                </Grid>
-
-                                                <!-- Format & Buffer specs -->
-                                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                                    <TextBlock Text="{Binding SampleRate}" FontSize="9" Foreground="#71717A" Margin="0,0,6,0"/>
-                                                    <TextBlock Text="Гц | " FontSize="9" Foreground="#71717A"/>
-                                                    <TextBlock Text="{Binding BitDepth}" FontSize="9" Foreground="#71717A" Margin="0,0,6,0"/>
-                                                    <TextBlock Text="бит | " FontSize="9" Foreground="#71717A"/>
-                                                    <TextBlock Text="{Binding ChannelsText}" FontSize="9" Foreground="#71717A"/>
-                                                </StackPanel>
+                                            <!-- Format & Buffer specs -->
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                <TextBlock Text="{Binding SampleRate}" FontSize="9" Foreground="#71717A" Margin="0,0,6,0"/>
+                                                <TextBlock Text="Гц | " FontSize="9" Foreground="#71717A"/>
+                                                <TextBlock Text="{Binding BitDepth}" FontSize="9" Foreground="#71717A" Margin="0,0,6,0"/>
+                                                <TextBlock Text="бит | " FontSize="9" Foreground="#71717A"/>
+                                                <TextBlock Text="{Binding ChannelsText}" FontSize="9" Foreground="#71717A"/>
                                             </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Canvas>
-                </ScrollViewer>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Canvas>
+
+                <!-- Floating Canvas Zoom HUD Overlay (F14) -->
+                <Border x:Name="ZoomHudBorder"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="16"
+                        Background="#E618181C"
+                        BorderBrush="#383844"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="6,4">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ZoomOutButton"
+                                Content="-"
+                                Command="{Binding ZoomOutCommand}"
+                                Width="26" Height="24"
+                                Padding="0"
+                                FontSize="13" FontWeight="Bold"
+                                Margin="0,0,6,0"/>
+                        <TextBlock x:Name="ZoomPercentTextBlock"
+                                   Text="{Binding ZoomPercentText}"
+                                   Width="44"
+                                   TextAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   Margin="0,0,6,0"/>
+                        <Button x:Name="ZoomInButton"
+                                Content="+"
+                                Command="{Binding ZoomInCommand}"
+                                Width="26" Height="24"
+                                Padding="0"
+                                FontSize="13" FontWeight="Bold"
+                                Margin="0,0,6,0"/>
+                        <Button x:Name="ZoomResetButton"
+                                Content="1:1"
+                                Command="{Binding ResetZoomCommand}"
+                                Height="24"
+                                Padding="8,0"
+                                FontSize="11" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Border>
             </Grid>
 
-            <!-- 2. STRING INTERPRETATION & TABLE VIEW -->
+            <!-- 2. STRING INTERPRETATION & TABLE VIEW (Protected with Safe MinWidth Constraints F15) -->
             <Grid Visibility="{Binding IsStringTableView, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/> <!-- DSL Text Editor -->
+                    <ColumnDefinition x:Name="DslEditorColumn" Width="*" MinWidth="320"/> <!-- DSL Text Editor -->
                     <ColumnDefinition Width="5"/> <!-- Splitter -->
-                    <ColumnDefinition Width="1.2*"/> <!-- Tabular Matrix View -->
+                    <ColumnDefinition x:Name="RouteTableColumn" Width="1.2*" MinWidth="420"/> <!-- Tabular Matrix View -->
                 </Grid.ColumnDefinitions>
 
                 <!-- Left: String Interpretation DSL Script Editor -->

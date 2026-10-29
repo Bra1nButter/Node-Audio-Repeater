@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Linq;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
@@ -22,8 +25,10 @@ public sealed class NodeViewModel : ViewModelBase
     private bool _enableLimiter;
     private string _deviceId = string.Empty;
     private string _deviceDisplayName = string.Empty;
+    private AudioDeviceInfo? _selectedDevice;
     private float _peakLevel;
     private bool _isSelected;
+    private bool _isSyncingDevices;
 
     public Action? OnChanged { get; set; }
 
@@ -54,6 +59,7 @@ public sealed class NodeViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsInputDevice));
                 OnPropertyChanged(nameof(IsOutputDevice));
                 OnPropertyChanged(nameof(IsMixerNode));
+                SyncRoleDevicesFromSpecificLists();
             }
         }
     }
@@ -64,18 +70,56 @@ public sealed class NodeViewModel : ViewModelBase
     public bool IsMixerNode => _nodeType == AudioNodeType.Mixer;
 
     public ObservableCollection<AudioDeviceInfo> AvailableDevices { get; } = [];
+    public ObservableCollection<AudioDeviceInfo> AvailableCaptureDevices { get; } = [];
+    public ObservableCollection<AudioDeviceInfo> AvailableRenderDevices { get; } = [];
 
     public AudioDeviceInfo? SelectedDevice
     {
-        get => AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, _deviceId, StringComparison.OrdinalIgnoreCase));
+        get
+        {
+            if (string.IsNullOrEmpty(_deviceId))
+                return null;
+
+            var match = FindMatchingDevice(_deviceId);
+            if (match != null)
+                return match;
+
+            if (AvailableDevices.Count == 0 &&
+                AvailableCaptureDevices.Count == 0 &&
+                AvailableRenderDevices.Count == 0 &&
+                _selectedDevice != null &&
+                string.Equals(_selectedDevice.Id, _deviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                return _selectedDevice;
+            }
+
+            return null;
+        }
         set
         {
-            if (value != null && SetProperty(ref _deviceId, value.Id))
+            if (value == null)
             {
-                DeviceDisplayName = value.Name;
-                OnPropertyChanged(nameof(SelectedDevice));
-                OnChanged?.Invoke();
+                _selectedDevice = null;
+                if (!string.IsNullOrEmpty(_deviceId))
+                {
+                    _deviceId = string.Empty;
+                    OnPropertyChanged(nameof(DeviceId));
+                    OnPropertyChanged(nameof(SelectedDevice));
+                    OnChanged?.Invoke();
+                }
+                return;
             }
+
+            _selectedDevice = value;
+            bool idChanged = !string.Equals(_deviceId, value.Id, StringComparison.Ordinal);
+            _deviceId = value.Id;
+            DeviceDisplayName = value.Name;
+            if (idChanged)
+            {
+                OnPropertyChanged(nameof(DeviceId));
+            }
+            OnPropertyChanged(nameof(SelectedDevice));
+            OnChanged?.Invoke();
         }
     }
 
@@ -84,6 +128,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _x;
         set
         {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return;
             if (SetProperty(ref _x, value))
             {
                 UpdatePinPositions();
@@ -97,6 +142,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _y;
         set
         {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return;
             if (SetProperty(ref _y, value))
             {
                 UpdatePinPositions();
@@ -110,7 +156,8 @@ public sealed class NodeViewModel : ViewModelBase
         get => _volume;
         set
         {
-            float clamped = Math.Clamp(value, 0.0f, 2.0f);
+            float safeValue = float.IsNaN(value) ? 0.0f : (float.IsPositiveInfinity(value) ? 2.0f : (float.IsNegativeInfinity(value) ? 0.0f : value));
+            float clamped = Math.Clamp(safeValue, 0.0f, 2.0f);
             if (SetProperty(ref _volume, clamped))
             {
                 OnPropertyChanged(nameof(VolumePercentText));
@@ -139,7 +186,10 @@ public sealed class NodeViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _sampleRate, value))
+            {
+                OnPropertyChanged(nameof(LatencyMsText));
                 OnChanged?.Invoke();
+            }
         }
     }
 
@@ -215,9 +265,11 @@ public sealed class NodeViewModel : ViewModelBase
         get => _deviceId;
         set
         {
-            if (SetProperty(ref _deviceId, value))
+            string normalized = value ?? string.Empty;
+            if (SetProperty(ref _deviceId, normalized))
             {
-                var match = AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, value, StringComparison.OrdinalIgnoreCase));
+                var match = FindMatchingDevice(normalized);
+                _selectedDevice = match;
                 if (match != null)
                 {
                     DeviceDisplayName = match.Name;
@@ -231,7 +283,7 @@ public sealed class NodeViewModel : ViewModelBase
     public string DeviceDisplayName
     {
         get => _deviceDisplayName;
-        set => SetProperty(ref _deviceDisplayName, value);
+        set => SetProperty(ref _deviceDisplayName, value ?? string.Empty);
     }
 
     public const double PeakMeterTrackWidth = 240.0;
@@ -241,7 +293,11 @@ public sealed class NodeViewModel : ViewModelBase
         get => _peakLevel;
         set
         {
-            if (SetProperty(ref _peakLevel, value))
+            float safeValue = (float.IsNaN(value) || float.IsNegativeInfinity(value) || value < 0f)
+                ? 0f
+                : (float.IsPositiveInfinity(value) ? 1.5f : value);
+
+            if (SetProperty(ref _peakLevel, safeValue))
             {
                 OnPropertyChanged(nameof(PeakLevelWidth));
                 OnPropertyChanged(nameof(PeakLevelWidthPercent));
@@ -253,12 +309,30 @@ public sealed class NodeViewModel : ViewModelBase
     /// Real width of the peak indicator bar in DIP (0.0 to 240.0).
     /// At max signal (>= 1.0) fills 100% of the available track width.
     /// </summary>
-    public double PeakLevelWidth => Math.Clamp((double)_peakLevel, 0.0, 1.0) * PeakMeterTrackWidth;
+    public double PeakLevelWidth
+    {
+        get
+        {
+            double level = (double.IsNaN(_peakLevel) || double.IsInfinity(_peakLevel))
+                ? 0.0
+                : Math.Clamp((double)_peakLevel, 0.0, 1.0);
+            return level * PeakMeterTrackWidth;
+        }
+    }
 
     /// <summary>
     /// Peak level in percent [0.0, 100.0].
     /// </summary>
-    public double PeakLevelWidthPercent => Math.Clamp((double)_peakLevel * 100.0, 0.0, 100.0);
+    public double PeakLevelWidthPercent
+    {
+        get
+        {
+            double level = (double.IsNaN(_peakLevel) || double.IsInfinity(_peakLevel))
+                ? 0.0
+                : Math.Clamp((double)_peakLevel, 0.0, 1.0);
+            return level * 100.0;
+        }
+    }
 
     public bool IsSelected
     {
@@ -274,11 +348,188 @@ public sealed class NodeViewModel : ViewModelBase
         _id = id;
         _name = name;
         _nodeType = nodeType;
-        _x = x;
-        _y = y;
+        _x = double.IsNaN(x) || double.IsInfinity(x) ? 100 : x;
+        _y = double.IsNaN(y) || double.IsInfinity(y) ? 100 : y;
+
+        AvailableDevices.CollectionChanged += OnAvailableDevicesCollectionChanged;
+        AvailableCaptureDevices.CollectionChanged += OnAvailableCaptureDevicesCollectionChanged;
+        AvailableRenderDevices.CollectionChanged += OnAvailableRenderDevicesCollectionChanged;
 
         InitializePins();
         UpdatePinPositions();
+    }
+
+    public void SyncAvailableDevices(
+        IEnumerable<AudioDeviceInfo> captureDevices,
+        IEnumerable<AudioDeviceInfo> renderDevices)
+    {
+        if (_isSyncingDevices) return;
+        _isSyncingDevices = true;
+        try
+        {
+            ReplaceCollectionItems(AvailableCaptureDevices, captureDevices);
+            ReplaceCollectionItems(AvailableRenderDevices, renderDevices);
+
+            if (IsInputDevice)
+            {
+                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
+            }
+            else if (IsOutputDevice)
+            {
+                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
+            }
+            else
+            {
+                AvailableDevices.Clear();
+            }
+
+            var match = FindMatchingDevice(_deviceId);
+            _selectedDevice = match;
+            if (match != null && string.IsNullOrWhiteSpace(_deviceDisplayName))
+            {
+                DeviceDisplayName = match.Name;
+            }
+            OnPropertyChanged(nameof(SelectedDevice));
+        }
+        finally
+        {
+            _isSyncingDevices = false;
+        }
+    }
+
+    private void OnAvailableDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_isSyncingDevices) return;
+        _isSyncingDevices = true;
+        try
+        {
+            if (IsInputDevice)
+            {
+                ReplaceCollectionItems(AvailableCaptureDevices, AvailableDevices);
+            }
+            else if (IsOutputDevice)
+            {
+                ReplaceCollectionItems(AvailableRenderDevices, AvailableDevices);
+            }
+
+            var match = FindMatchingDevice(_deviceId);
+            if (match != null)
+            {
+                _selectedDevice = match;
+                if (string.IsNullOrWhiteSpace(_deviceDisplayName))
+                    DeviceDisplayName = match.Name;
+            }
+            OnPropertyChanged(nameof(SelectedDevice));
+        }
+        finally
+        {
+            _isSyncingDevices = false;
+        }
+    }
+
+    private void OnAvailableCaptureDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_isSyncingDevices) return;
+        _isSyncingDevices = true;
+        try
+        {
+            if (IsInputDevice)
+            {
+                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
+                var match = FindMatchingDevice(_deviceId);
+                if (match != null)
+                {
+                    _selectedDevice = match;
+                    if (string.IsNullOrWhiteSpace(_deviceDisplayName))
+                        DeviceDisplayName = match.Name;
+                }
+                OnPropertyChanged(nameof(SelectedDevice));
+            }
+        }
+        finally
+        {
+            _isSyncingDevices = false;
+        }
+    }
+
+    private void OnAvailableRenderDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_isSyncingDevices) return;
+        _isSyncingDevices = true;
+        try
+        {
+            if (IsOutputDevice)
+            {
+                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
+                var match = FindMatchingDevice(_deviceId);
+                if (match != null)
+                {
+                    _selectedDevice = match;
+                    if (string.IsNullOrWhiteSpace(_deviceDisplayName))
+                        DeviceDisplayName = match.Name;
+                }
+                OnPropertyChanged(nameof(SelectedDevice));
+            }
+        }
+        finally
+        {
+            _isSyncingDevices = false;
+        }
+    }
+
+    private void SyncRoleDevicesFromSpecificLists()
+    {
+        if (_isSyncingDevices) return;
+        _isSyncingDevices = true;
+        try
+        {
+            if (IsInputDevice)
+                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
+            else if (IsOutputDevice)
+                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
+            else
+                AvailableDevices.Clear();
+
+            OnPropertyChanged(nameof(SelectedDevice));
+        }
+        finally
+        {
+            _isSyncingDevices = false;
+        }
+    }
+
+    private static void ReplaceCollectionItems(
+        ObservableCollection<AudioDeviceInfo> target,
+        IEnumerable<AudioDeviceInfo> source)
+    {
+        var list = source?.ToList() ?? [];
+        target.Clear();
+        foreach (var item in list)
+        {
+            target.Add(item);
+        }
+    }
+
+    private AudioDeviceInfo? FindMatchingDevice(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return null;
+
+        if (IsInputDevice)
+        {
+            return AvailableCaptureDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
+                ?? AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (IsOutputDevice)
+        {
+            return AvailableRenderDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
+                ?? AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? AvailableCaptureDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? AvailableRenderDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     private void InitializePins()
@@ -289,18 +540,15 @@ public sealed class NodeViewModel : ViewModelBase
         switch (_nodeType)
         {
             case AudioNodeType.InputDevice:
-                // Input devices capture sound and have 1 or more outputs into the graph
                 OutputPins.Add(new NodePinViewModel(this, "out-main", "Out", isInput: false));
                 break;
 
             case AudioNodeType.OutputDevice:
-                // Output devices receive sound and have 1 or more inputs from the graph
                 InputPins.Add(new NodePinViewModel(this, "in-main", "In", isInput: true));
                 break;
 
             case AudioNodeType.Mixer:
             default:
-                // Mixers / repeaters support MULTIPLE inputs and MULTIPLE outputs
                 InputPins.Add(new NodePinViewModel(this, "in-1", "In A", isInput: true));
                 InputPins.Add(new NodePinViewModel(this, "in-2", "In B", isInput: true));
                 OutputPins.Add(new NodePinViewModel(this, "out-1", "Out A", isInput: false));

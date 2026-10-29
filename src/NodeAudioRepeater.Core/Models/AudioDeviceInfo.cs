@@ -23,6 +23,7 @@ public sealed record AudioDeviceInfo
     public AudioFormat DefaultFormat { get; init; }
     public bool SupportsExclusive { get; init; }
 
+    public AudioFormat Format => DefaultFormat;
     public bool IsCapture => Flow == AudioDeviceFlow.Capture;
     public bool IsRender => Flow == AudioDeviceFlow.Render;
 

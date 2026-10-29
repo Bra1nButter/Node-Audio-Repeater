@@ -19,6 +19,7 @@ public sealed class GraphExecutionPlan : IDisposable
     private readonly IReadOnlyDictionary<string, ISincResampler> _resamplers;
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _captureBuffers;
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _renderBuffers;
+    private readonly IReadOnlyDictionary<string, VolumeStep> _nodeVolumeSteps;
 
     private bool _disposed;
 
@@ -36,7 +37,8 @@ public sealed class GraphExecutionPlan : IDisposable
         IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> captureBuffers,
         IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> renderBuffers,
         List<IDisposable> ownedDisposables,
-        IReadOnlyDictionary<string, ISincResampler>? resamplers = null)
+        IReadOnlyDictionary<string, ISincResampler>? resamplers = null,
+        IReadOnlyDictionary<string, VolumeStep>? nodeVolumeSteps = null)
     {
         Generation = generation;
         CompiledAt = DateTimeOffset.UtcNow;
@@ -48,6 +50,7 @@ public sealed class GraphExecutionPlan : IDisposable
         _captureBuffers = captureBuffers ?? new Dictionary<string, LockFreeSpscRingBuffer<float>>();
         _renderBuffers = renderBuffers ?? new Dictionary<string, LockFreeSpscRingBuffer<float>>();
         _ownedDisposables = ownedDisposables ?? [];
+        _nodeVolumeSteps = nodeVolumeSteps ?? new Dictionary<string, VolumeStep>();
     }
 
     /// <summary>
@@ -101,6 +104,9 @@ public sealed class GraphExecutionPlan : IDisposable
 
     public bool TryGetResampler(string entityId, out ISincResampler? resampler) =>
         _resamplers.TryGetValue(entityId, out resampler);
+
+    public float GetNodePeakLevel(string nodeId) =>
+        _nodeVolumeSteps.TryGetValue(nodeId, out var step) ? step.LastPeak : 0f;
 
     public LockFreeSpscRingBuffer<float>? GetCaptureBuffer(string nodeId) =>
         _captureBuffers.GetValueOrDefault(nodeId);

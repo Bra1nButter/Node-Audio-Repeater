@@ -44,6 +44,7 @@ public sealed class RcuPlanCompiler
         var resamplers = new Dictionary<string, ISincResampler>(StringComparer.OrdinalIgnoreCase);
         var captureBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
         var renderBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
+        var nodeVolumeSteps = new Dictionary<string, VolumeStep>(StringComparer.OrdinalIgnoreCase);
 
         int currentSlot = 0;
         var nodeOutputSlots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -51,9 +52,11 @@ public sealed class RcuPlanCompiler
         // 1. Compile Input Capture Nodes
         foreach (var node in topoResult.OrderedNodes.OfType<InputDeviceNode>())
         {
-            // State preservation: reuse existing ring buffer if available
-            var ringBuffer = previousPlan?.GetCaptureBuffer(node.Id)
-                             ?? new LockFreeSpscRingBuffer<float>(bufferFrameSize * node.DeviceFormat.Channels * 8);
+            int requiredCapCapacity = bufferFrameSize * node.DeviceFormat.Channels * 8;
+            var prevCapBuffer = previousPlan?.GetCaptureBuffer(node.Id);
+            var ringBuffer = (prevCapBuffer != null && prevCapBuffer.Capacity >= requiredCapCapacity)
+                ? prevCapBuffer
+                : new LockFreeSpscRingBuffer<float>(requiredCapCapacity);
 
             captureBuffers[node.Id] = ringBuffer;
 
@@ -65,7 +68,9 @@ public sealed class RcuPlanCompiler
             // Per-node volume controller
             var volController = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, node.DeviceFormat.SampleRate, previousPlan);
             volumeControllers[node.Id] = volController;
-            steps.Add(new VolumeStep(node.Name, volController, null, captureSlot, node.DeviceFormat.Channels));
+            var volStep = new VolumeStep(node.Name, volController, null, captureSlot, node.DeviceFormat.Channels);
+            nodeVolumeSteps[node.Id] = volStep;
+            steps.Add(volStep);
         }
 
         // 2. Compile Intermediate Processors & Summing Buses
@@ -140,8 +145,6 @@ public sealed class RcuPlanCompiler
                 }
 
                 // Ensure dedicated link scratch slot (Fan-out isolation)
-                // If neither resampling nor channel matrixing created a unique slot, processedSlot still equals sourceSlot.
-                // We must isolate the buffer so that link volume/mute does NOT mutate the source slot and corrupt sibling links.
                 if (processedSlot == sourceSlot)
                 {
                     int isolatedSlot = currentSlot++;
@@ -169,13 +172,18 @@ public sealed class RcuPlanCompiler
                 limiter = new SoftKneePeakLimiter(0.89f, isStereoLinked: true);
             }
 
-            steps.Add(new VolumeStep(node.Name, nodeVolume, limiter, targetMixSlot, nodeChannels));
+            var nodeVolStep = new VolumeStep(node.Name, nodeVolume, limiter, targetMixSlot, nodeChannels);
+            nodeVolumeSteps[node.Id] = nodeVolStep;
+            steps.Add(nodeVolStep);
 
             // Step F: Output Device Render Step
             if (node is OutputDeviceNode outDevice)
             {
-                var renderRingBuffer = previousPlan?.GetRenderBuffer(outDevice.Id)
-                                       ?? new LockFreeSpscRingBuffer<float>(bufferFrameSize * outDevice.DeviceFormat.Channels * 8);
+                int requiredRenCapacity = bufferFrameSize * outDevice.DeviceFormat.Channels * 8;
+                var prevRenBuffer = previousPlan?.GetRenderBuffer(outDevice.Id);
+                var renderRingBuffer = (prevRenBuffer != null && prevRenBuffer.Capacity >= requiredRenCapacity)
+                    ? prevRenBuffer
+                    : new LockFreeSpscRingBuffer<float>(requiredRenCapacity);
 
                 renderBuffers[outDevice.Id] = renderRingBuffer;
                 steps.Add(new RenderStep(outDevice.Name, renderRingBuffer, targetMixSlot, outDevice.DeviceFormat.Channels));
@@ -194,7 +202,8 @@ public sealed class RcuPlanCompiler
             captureBuffers,
             renderBuffers,
             ownedDisposables,
-            resamplers);
+            resamplers,
+            nodeVolumeSteps);
     }
 
     private static IVolumeController ResolveVolumeController(

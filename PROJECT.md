@@ -35,10 +35,10 @@ The application is structured into four primary assemblies:
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
 |---|------|-------|-------------|--------|
-| M1 | Premium Dark DAW Theme & Custom ComboBox | ComboBox ControlTemplate, DAW Sliders, Pill RadioButtons, TextBox caret, ScrollBar, Peak VU meter | None | IN_PROGRESS |
-| M2 | Interactive Device Selection on Nodes & Dynamic WASAPI | Node card ComboBoxes, AudioGraphEngine client swap, preset resolution, hotplug | M1 | PLANNED |
-| M3 | Responsive Layout, Canvas Zoom & Pan, Safe Splitter | WrapPanel toolbar, Canvas Zoom & Pan matrix, HUD, MinWidth protections | M1 | PLANNED |
-| M4 | Final Integration, 100% Test Pass & Hardening | Full test run, adversarial testing, edge cases, preset verification | M1, M2, M3 | PLANNED |
+| M1 | Premium Dark DAW Theme & Custom ComboBox | ComboBox ControlTemplate, DAW Sliders, Pill RadioButtons, TextBox caret, ScrollBar, Peak VU meter | None | COMPLETED |
+| M2 | Interactive Device Selection on Nodes & Dynamic WASAPI | Node card ComboBoxes, AudioGraphEngine client swap, preset resolution, hotplug | M1 | COMPLETED |
+| M3 | Responsive Layout, Canvas Zoom & Pan, Safe Splitter | WrapPanel toolbar, Canvas Zoom & Pan matrix, HUD, MinWidth protections | M1 | COMPLETED |
+| M4 | Final Integration, 100% Test Pass & Hardening | Full test run, adversarial testing, edge cases, preset verification | M1, M2, M3 | COMPLETED |
 
 ## Interface Contracts
 
@@ -51,8 +51,8 @@ The application is structured into four primary assemblies:
 - `bool IsMixerNode`: True when node represents an internal mixer/passthrough node.
 
 ### AudioGraphEngine ↔ IAudioStreamClient
-- `SynchronizeStreamClients()`: Must inspect `client.Device.Id != node.DeviceId` or `client.Device.Format != node.DeviceFormat`.
-- If mismatched, existing client is disposed (`client.Dispose()`), removed from `_activeClients`, and a new client is instantiated via `_clientFactory(devInfo, node.StreamConfig)` and started.
+- `SynchronizeStreamClients()`: Inspects `client.Device.Id != node.DeviceId` or `client.Device.Format != node.DeviceFormat` (or stream buffer/exclusivity changes).
+- If mismatched, existing client is stopped and disposed (`client.Dispose()`), removed from `_activeClients`, and a new client is instantiated via `_clientFactory(devInfo, node.StreamConfig)` and started.
 
 ### Viewport ↔ GraphCanvas Transform
 - `TransformGroup`: `ScaleTransform` (`ScaleX`, `ScaleY`) and `TranslateTransform` (`X`, `Y`).
@@ -68,6 +68,6 @@ The application is structured into four primary assemblies:
 - `src/NodeAudioRepeater.App/MainWindow.xaml.cs`: Mouse interaction handlers for Zoom & Pan and node dragging.
 - `src/NodeAudioRepeater.App/ViewModels/NodeViewModel.cs`: Node card properties, device selection, peak level calculations.
 - `src/NodeAudioRepeater.App/ViewModels/MainViewModel.cs`: Device collections, zoom commands, preset loading resolution.
-- `src/NodeAudioRepeater.Engine/Graph/AudioGraphEngine.cs`: Dynamic stream client lifecycle synchronization.
-- `tests/NodeAudioRepeater.Tests/App/`: UI, ViewModel, Zoom & Pan, and Theme unit tests.
-- `tests/NodeAudioRepeater.Tests/Engine/`: AudioGraphEngine dynamic reconfiguration tests.
+- `src/NodeAudioRepeater.Engine/Graph/AudioGraphEngine.cs`: Dynamic stream client lifecycle synchronization and peak metering.
+- `tests/NodeAudioRepeater.Tests/App/`: UI, ViewModel, Zoom & Pan, Device Selection, and Theme unit tests.
+- `tests/NodeAudioRepeater.Tests/Engine/`: AudioGraphEngine dynamic reconfiguration and real-time peak metering tests.

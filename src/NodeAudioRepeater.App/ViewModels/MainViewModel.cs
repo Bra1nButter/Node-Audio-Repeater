@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Windows;
 using System.Windows.Threading;
 using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 using NodeAudioRepeater.Core.Serialization;
+using NodeAudioRepeater.Core.Serialization.Devices;
 
 namespace NodeAudioRepeater.App.ViewModels;
 
@@ -18,9 +20,15 @@ public enum AppViewMode
     StringTable
 }
 
-public sealed class MainViewModel : ViewModelBase
+public sealed class MainViewModel : ViewModelBase, IDisposable
 {
+    public const double MinZoom = 0.5;
+    public const double MaxZoom = 2.0;
+    public const double DefaultZoom = 1.0;
+    public const double ZoomStep = 0.1;
+
     private readonly DesktopAudioService _audioService;
+    private readonly bool _ownsAudioService;
     private readonly StringDslService _dslService;
     private readonly PresetManager _presetManager;
     private readonly DispatcherTimer _meterTimer;
@@ -36,6 +44,12 @@ public sealed class MainViewModel : ViewModelBase
     private string _statusMessage = "Готов к работе. Минимальная задержка от 1.3 мс.";
     private string? _dslErrorMessage;
     private bool _isSyncing;
+    private bool _isInteractiveDragging;
+    private bool _disposed;
+
+    private double _canvasScale = DefaultZoom;
+    private double _canvasTranslateX;
+    private double _canvasTranslateY;
 
     private NodePinViewModel? _pendingConnectionSource;
 
@@ -44,6 +58,9 @@ public sealed class MainViewModel : ViewModelBase
     public ObservableCollection<RouteRowViewModel> RouteRows { get; } = [];
     public ObservableCollection<AudioDeviceInfo> AvailableCaptureDevices { get; } = [];
     public ObservableCollection<AudioDeviceInfo> AvailableRenderDevices { get; } = [];
+
+    public DesktopAudioService AudioService => _audioService;
+    public PresetDeviceResolutionReport? LastDeviceResolutionReport { get; private set; }
 
     public static int[] AvailableBufferSizes => [64, 128, 256, 512, 1024];
     public static QualityMode[] AvailableQualityModes => [QualityMode.Manual, QualityMode.AutoWorstSource, QualityMode.AutoBestSource];
@@ -70,6 +87,121 @@ public sealed class MainViewModel : ViewModelBase
 
     public bool IsNodeGraphView => _currentViewMode == AppViewMode.NodeGraph;
     public bool IsStringTableView => _currentViewMode == AppViewMode.StringTable;
+
+    public double CanvasScale
+    {
+        get => _canvasScale;
+        set
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                return;
+
+            double clamped = Math.Clamp(value, MinZoom, MaxZoom);
+            if (SetProperty(ref _canvasScale, clamped))
+            {
+                OnPropertyChanged(nameof(ZoomScale));
+                OnPropertyChanged(nameof(ZoomLevel));
+                OnPropertyChanged(nameof(Scale));
+                OnPropertyChanged(nameof(ZoomPercent));
+                OnPropertyChanged(nameof(ZoomPercentage));
+                OnPropertyChanged(nameof(ZoomPercentText));
+                OnPropertyChanged(nameof(ZoomDisplayText));
+            }
+        }
+    }
+
+    public double ZoomScale
+    {
+        get => _canvasScale;
+        set => CanvasScale = value;
+    }
+
+    public double ZoomLevel
+    {
+        get => _canvasScale;
+        set => CanvasScale = value;
+    }
+
+    public double Scale
+    {
+        get => _canvasScale;
+        set => CanvasScale = value;
+    }
+
+    public int ZoomPercent => (int)Math.Round(_canvasScale * 100.0);
+    public double ZoomPercentage => Math.Round(_canvasScale * 100.0, 0);
+    public string ZoomPercentText => $"{ZoomPercent}%";
+    public string ZoomDisplayText => ZoomPercentText;
+
+    public double CanvasTranslateX
+    {
+        get => _canvasTranslateX;
+        set
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                return;
+
+            if (SetProperty(ref _canvasTranslateX, value))
+            {
+                OnPropertyChanged(nameof(PanX));
+                OnPropertyChanged(nameof(TranslateX));
+                OnPropertyChanged(nameof(CanvasOffsetX));
+            }
+        }
+    }
+
+    public double PanX
+    {
+        get => _canvasTranslateX;
+        set => CanvasTranslateX = value;
+    }
+
+    public double TranslateX
+    {
+        get => _canvasTranslateX;
+        set => CanvasTranslateX = value;
+    }
+
+    public double CanvasOffsetX
+    {
+        get => _canvasTranslateX;
+        set => CanvasTranslateX = value;
+    }
+
+    public double CanvasTranslateY
+    {
+        get => _canvasTranslateY;
+        set
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                return;
+
+            if (SetProperty(ref _canvasTranslateY, value))
+            {
+                OnPropertyChanged(nameof(PanY));
+                OnPropertyChanged(nameof(TranslateY));
+                OnPropertyChanged(nameof(CanvasOffsetY));
+            }
+        }
+    }
+
+    public double PanY
+    {
+        get => _canvasTranslateY;
+        set => CanvasTranslateY = value;
+    }
+
+    public double TranslateY
+    {
+        get => _canvasTranslateY;
+        set => CanvasTranslateY = value;
+    }
+
+    public double CanvasOffsetY
+    {
+        get => _canvasTranslateY;
+        set => CanvasTranslateY = value;
+    }
 
     public bool IsRunning
     {
@@ -173,11 +305,16 @@ public sealed class MainViewModel : ViewModelBase
     public RelayCommand RefreshDevicesCommand { get; }
     public RelayCommand SavePresetToFileCommand { get; }
     public RelayCommand LoadPresetFromFileCommand { get; }
+    public RelayCommand ZoomInCommand { get; }
+    public RelayCommand ZoomOutCommand { get; }
+    public RelayCommand ResetZoomCommand { get; }
+    public RelayCommand ResetViewCommand => ResetZoomCommand;
 
     public MainViewModel(
         DesktopAudioService? audioService = null,
         StringDslService? dslService = null)
     {
+        _ownsAudioService = audioService == null;
         _audioService = audioService ?? new DesktopAudioService();
         _dslService = dslService ?? new StringDslService();
         _presetManager = new PresetManager(_audioService.DeviceEnumerator);
@@ -193,9 +330,25 @@ public sealed class MainViewModel : ViewModelBase
         ApplyDslCommand = new RelayCommand(ApplyDslText);
         LoadDefaultTemplateCommand = new RelayCommand(LoadDefaultTemplate);
         RefreshDevicesCommand = new RelayCommand(RefreshDevices);
-        SavePresetToFileCommand = new RelayCommand(SavePreset);
-        LoadPresetFromFileCommand = new RelayCommand(LoadPreset);
+        SavePresetToFileCommand = new RelayCommand(param =>
+        {
+            if (param is string path && !string.IsNullOrWhiteSpace(path))
+                SavePreset(path);
+            else
+                SavePreset();
+        });
+        LoadPresetFromFileCommand = new RelayCommand(param =>
+        {
+            if (param is string path && !string.IsNullOrWhiteSpace(path))
+                LoadPreset(path);
+            else
+                LoadPreset();
+        });
+        ZoomInCommand = new RelayCommand(ZoomIn);
+        ZoomOutCommand = new RelayCommand(ZoomOut);
+        ResetZoomCommand = new RelayCommand(ResetZoom);
 
+        SubscribeToDeviceEvents();
         RefreshDevices();
         LoadDefaultTemplate();
 
@@ -208,6 +361,59 @@ public sealed class MainViewModel : ViewModelBase
         _meterTimer.Start();
     }
 
+    private void SubscribeToDeviceEvents()
+    {
+        var enumerator = _audioService.DeviceEnumerator;
+        if (enumerator == null) return;
+
+        enumerator.DeviceAdded += OnDeviceHotplugEvent;
+        enumerator.DeviceRemoved += OnDeviceHotplugEvent;
+        enumerator.DeviceStateChanged += OnDeviceStateChangedEvent;
+        enumerator.DefaultDeviceChanged += OnDefaultDeviceChangedEvent;
+    }
+
+    private void UnsubscribeFromDeviceEvents()
+    {
+        var enumerator = _audioService.DeviceEnumerator;
+        if (enumerator == null) return;
+
+        enumerator.DeviceAdded -= OnDeviceHotplugEvent;
+        enumerator.DeviceRemoved -= OnDeviceHotplugEvent;
+        enumerator.DeviceStateChanged -= OnDeviceStateChangedEvent;
+        enumerator.DefaultDeviceChanged -= OnDefaultDeviceChangedEvent;
+    }
+
+    private void OnDeviceHotplugEvent(object? sender, DeviceHotplugEventArgs e) =>
+        DispatchRefreshDevices();
+
+    private void OnDeviceStateChangedEvent(object? sender, DeviceStateChangedEventArgs e) =>
+        DispatchRefreshDevices();
+
+    private void OnDefaultDeviceChangedEvent(object? sender, DefaultDeviceChangedEventArgs e) =>
+        DispatchRefreshDevices();
+
+    private void DispatchRefreshDevices()
+    {
+        if (_disposed) return;
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher != null && !dispatcher.CheckAccess())
+        {
+            try
+            {
+                dispatcher.Invoke(RefreshDevices);
+            }
+            catch
+            {
+                // Ignore if application is shutting down
+            }
+        }
+        else
+        {
+            RefreshDevices();
+        }
+    }
+
     public void RefreshDevices()
     {
         AvailableCaptureDevices.Clear();
@@ -217,14 +423,76 @@ public sealed class MainViewModel : ViewModelBase
         AvailableRenderDevices.Clear();
         foreach (var dev in _audioService.GetRenderDevices())
             AvailableRenderDevices.Add(dev);
+
+        foreach (var node in Nodes)
+        {
+            node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
+        }
+    }
+
+    public void ZoomAtPoint(double targetScale, double anchorX, double anchorY)
+    {
+        if (double.IsNaN(targetScale) || double.IsInfinity(targetScale))
+            return;
+        if (double.IsNaN(anchorX) || double.IsInfinity(anchorX)) anchorX = 0.0;
+        if (double.IsNaN(anchorY) || double.IsInfinity(anchorY)) anchorY = 0.0;
+
+        double oldScale = _canvasScale;
+        double newScale = Math.Clamp(targetScale, MinZoom, MaxZoom);
+        double ratio = newScale / oldScale;
+
+        CanvasTranslateX = anchorX - (anchorX - _canvasTranslateX) * ratio;
+        CanvasTranslateY = anchorY - (anchorY - _canvasTranslateY) * ratio;
+        CanvasScale = newScale;
+    }
+
+    public void ZoomAt(double targetScale, double anchorX, double anchorY) =>
+        ZoomAtPoint(targetScale, anchorX, anchorY);
+
+    public void ZoomIn()
+    {
+        double next = Math.Round((_canvasScale + ZoomStep) * 100.0) / 100.0;
+        CanvasScale = Math.Clamp(next, MinZoom, MaxZoom);
+    }
+
+    public void ZoomOut()
+    {
+        double next = Math.Round((_canvasScale - ZoomStep) * 100.0) / 100.0;
+        CanvasScale = Math.Clamp(next, MinZoom, MaxZoom);
+    }
+
+    public void ResetZoom()
+    {
+        CanvasScale = DefaultZoom;
+        CanvasTranslateX = 0.0;
+        CanvasTranslateY = 0.0;
+    }
+
+    public void ResetView() => ResetZoom();
+
+    public void Pan(double deltaX, double deltaY)
+    {
+        if (!double.IsNaN(deltaX) && !double.IsInfinity(deltaX))
+            CanvasTranslateX += deltaX;
+        if (!double.IsNaN(deltaY) && !double.IsInfinity(deltaY))
+            CanvasTranslateY += deltaY;
+    }
+
+    public void BeginInteractiveDrag() => _isInteractiveDragging = true;
+
+    public void EndInteractiveDrag()
+    {
+        if (_isInteractiveDragging)
+        {
+            _isInteractiveDragging = false;
+            SyncGraphToDslAndTable();
+        }
     }
 
     public void LoadDefaultTemplate()
     {
         ClearGraph();
 
-        // Create sample ultra-low latency routing graph:
-        // Input: Mic -> Repeater (AutoBest, buffer 64) -> Output: Speakers / Headphones
         var capDev = AvailableCaptureDevices.FirstOrDefault();
         var renDev = AvailableRenderDevices.FirstOrDefault();
 
@@ -329,6 +597,7 @@ public sealed class MainViewModel : ViewModelBase
 
     private void AddNodeInternal(NodeViewModel node)
     {
+        node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
         node.OnChanged = OnGraphModified;
         Nodes.Add(node);
     }
@@ -400,7 +669,7 @@ public sealed class MainViewModel : ViewModelBase
 
     private void OnGraphModified()
     {
-        if (_isSyncing) return;
+        if (_isSyncing || _isInteractiveDragging) return;
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
     }
@@ -414,15 +683,19 @@ public sealed class MainViewModel : ViewModelBase
             var encoding = n.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
             var format = new AudioFormat(n.SampleRate, n.BitDepth, n.Channels, encoding);
             var streamConfig = new AudioStreamConfig(n.BufferFrameSize, false, n.SampleRate, n.BitDepth, n.Channels);
+            string adapterName = string.IsNullOrWhiteSpace(n.DeviceDisplayName) ? n.Name : n.DeviceDisplayName;
 
             AudioNode coreNode;
             if (n.NodeType == AudioNodeType.InputDevice)
             {
-                coreNode = new InputDeviceNode(n.Id, n.Name, n.DeviceId, n.Name, format, streamConfig);
+                coreNode = new InputDeviceNode(n.Id, n.Name, n.DeviceId, adapterName, format, streamConfig)
+                {
+                    QualityMode = n.QualityMode
+                };
             }
             else if (n.NodeType == AudioNodeType.OutputDevice)
             {
-                coreNode = new OutputDeviceNode(n.Id, n.Name, n.DeviceId, n.Name, format, streamConfig);
+                coreNode = new OutputDeviceNode(n.Id, n.Name, n.DeviceId, adapterName, format, streamConfig);
             }
             else
             {
@@ -434,6 +707,8 @@ public sealed class MainViewModel : ViewModelBase
                 coreNode = mixer;
             }
 
+            coreNode.PositionX = n.X;
+            coreNode.PositionY = n.Y;
             coreNode.Volume = n.Volume;
             coreNode.IsMuted = n.IsMuted;
 
@@ -529,8 +804,10 @@ public sealed class MainViewModel : ViewModelBase
 
             foreach (var node in result.Graph.Nodes)
             {
-                result.NodePositions.TryGetValue(node.Id, out var pos);
-                if (pos.X == 0 && pos.Y == 0) pos = (100, 100);
+                if (!result.NodePositions.TryGetValue(node.Id, out var pos))
+                {
+                    pos = (100, 100);
+                }
 
                 var vm = new NodeViewModel(node.Id, node.Name, node.NodeType, pos.X, pos.Y)
                 {
@@ -654,7 +931,20 @@ public sealed class MainViewModel : ViewModelBase
         }
     }
 
-    public void SavePreset()
+    public string ExportPresetToJson(string presetName = "MyPreset")
+    {
+        var graph = BuildCoreGraphModel();
+        var engineSettings = new NodeAudioRepeater.Core.Serialization.Dtos.EngineSettingsDto
+        {
+            DefaultLatency = _masterBufferFrameSize
+        };
+        var presetDto = graph.ToPresetDto(presetName, engineSettings);
+        return _presetManager.ExportToJson(presetDto);
+    }
+
+    public void SavePreset() => SavePreset(null);
+
+    public void SavePreset(string? customFilePath)
     {
         try
         {
@@ -664,10 +954,8 @@ public sealed class MainViewModel : ViewModelBase
                 DefaultLatency = _masterBufferFrameSize
             };
             var presetDto = graph.ToPresetDto("MyPreset", engineSettings);
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string saveDir = Path.Combine(appData, "NodeAudioRepeater", "Presets");
-            string filePath = Path.Combine(saveDir, "routing_preset.json");
 
+            string filePath = customFilePath ?? GetDefaultPresetFilePath();
             _presetManager.SaveToFile(filePath, presetDto);
             StatusMessage = $"Пресет сохранен: {filePath}";
         }
@@ -677,13 +965,13 @@ public sealed class MainViewModel : ViewModelBase
         }
     }
 
-    public void LoadPreset()
+    public void LoadPreset() => LoadPreset(null);
+
+    public void LoadPreset(string? customFilePath)
     {
         try
         {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string saveDir = Path.Combine(appData, "NodeAudioRepeater", "Presets");
-            string filePath = Path.Combine(saveDir, "routing_preset.json");
+            string filePath = customFilePath ?? GetDefaultPresetFilePath();
 
             if (!File.Exists(filePath))
             {
@@ -691,45 +979,113 @@ public sealed class MainViewModel : ViewModelBase
                 return;
             }
 
-            var dto = _presetManager.LoadFromFile(filePath, out var report);
-            if (!report.Success)
-            {
-                StatusMessage = $"Ошибка валидации пресета: {report.Validation.Errors.FirstOrDefault()?.Message}";
-                return;
-            }
+            _presetManager.LoadFromFile(filePath, out var report);
+            ApplyPresetReport(report);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Ошибка загрузки пресета: {ex.Message}";
+        }
+    }
 
-            var graph = dto.ToGraphModel();
-            MasterBufferFrameSize = dto.EngineSettings?.DefaultLatency ?? 64;
+    public PresetLoadReport? LoadPresetFromJson(string json)
+    {
+        try
+        {
+            var report = _presetManager.ImportFromJson(json);
+            ApplyPresetReport(report);
+            return report;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Ошибка загрузки пресета: {ex.Message}";
+            return null;
+        }
+    }
 
-            // Populate nodes from loaded graph
+    public void ApplyPresetReport(PresetLoadReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        if (!report.Success)
+        {
+            StatusMessage = $"Ошибка валидации пресета: {report.Validation.Errors.FirstOrDefault()?.Message}";
+            return;
+        }
+
+        LastDeviceResolutionReport = report.DeviceResolutions;
+        RefreshDevices();
+
+        var dto = report.Preset;
+        var graph = dto.ToGraphModel();
+        _masterBufferFrameSize = Math.Clamp(dto.EngineSettings?.DefaultLatency ?? 64, 16, 4096);
+        OnPropertyChanged(nameof(MasterBufferFrameSize));
+        UpdateLatencyDisplay();
+
+        _isSyncing = true;
+        try
+        {
             Connections.Clear();
             Nodes.Clear();
+            RouteRows.Clear();
 
             foreach (var node in graph.Nodes)
             {
-                var vm = new NodeViewModel(node.Id, node.Name, node.NodeType, 100, 100)
+                var vm = new NodeViewModel(node.Id, node.Name, node.NodeType, node.PositionX, node.PositionY)
                 {
                     Volume = node.Volume,
                     IsMuted = node.IsMuted
                 };
 
+                var resolution = report.DeviceResolutions?.Resolutions
+                    .FirstOrDefault(r => string.Equals(r.NodeId, node.Id, StringComparison.OrdinalIgnoreCase));
+
                 if (node is InputDeviceNode inDev)
                 {
-                    vm.DeviceId = inDev.DeviceId;
-                    vm.DeviceDisplayName = inDev.Name;
                     vm.SampleRate = inDev.DeviceFormat.SampleRate;
                     vm.BitDepth = inDev.DeviceFormat.BitDepth;
                     vm.Channels = inDev.DeviceFormat.Channels;
                     vm.BufferFrameSize = inDev.StreamConfig.BufferFrameSize;
+                    vm.QualityMode = inDev.QualityMode;
+
+                    if (resolution?.MatchedDevice != null)
+                    {
+                        vm.DeviceId = resolution.MatchedDevice.Id;
+                        vm.DeviceDisplayName = resolution.MatchedDevice.Name;
+                    }
+                    else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
+                    {
+                        vm.DeviceId = inDev.DeviceId;
+                        vm.DeviceDisplayName = $"{inDev.Name} (Отключено)";
+                    }
+                    else
+                    {
+                        vm.DeviceId = inDev.DeviceId;
+                        vm.DeviceDisplayName = inDev.Name;
+                    }
                 }
                 else if (node is OutputDeviceNode outDev)
                 {
-                    vm.DeviceId = outDev.DeviceId;
-                    vm.DeviceDisplayName = outDev.Name;
                     vm.SampleRate = outDev.DeviceFormat.SampleRate;
                     vm.BitDepth = outDev.DeviceFormat.BitDepth;
                     vm.Channels = outDev.DeviceFormat.Channels;
                     vm.BufferFrameSize = outDev.StreamConfig.BufferFrameSize;
+
+                    if (resolution?.MatchedDevice != null)
+                    {
+                        vm.DeviceId = resolution.MatchedDevice.Id;
+                        vm.DeviceDisplayName = resolution.MatchedDevice.Name;
+                    }
+                    else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
+                    {
+                        vm.DeviceId = outDev.DeviceId;
+                        vm.DeviceDisplayName = $"{outDev.Name} (Отключено)";
+                    }
+                    else
+                    {
+                        vm.DeviceId = outDev.DeviceId;
+                        vm.DeviceDisplayName = outDev.Name;
+                    }
                 }
                 else if (node is AudioMixerNode mixer)
                 {
@@ -759,14 +1115,25 @@ public sealed class MainViewModel : ViewModelBase
                 }
             }
 
-            SyncGraphToDslAndTable();
-            ApplyGraphToEngine();
-            StatusMessage = "Пресет успешно загружен.";
+            OnPropertyChanged(nameof(ActiveRoutesCount));
         }
-        catch (Exception ex)
+        finally
         {
-            StatusMessage = $"Ошибка загрузки пресета: {ex.Message}";
+            _isSyncing = false;
         }
+
+        SyncGraphToDslAndTable();
+        ApplyGraphToEngine();
+        StatusMessage = report.DeviceResolutions?.HasMissingDevices == true
+            ? $"Пресет загружен (недоступных устройств: {report.DeviceResolutions.MissingDeviceCount})."
+            : "Пресет успешно загружен.";
+    }
+
+    private static string GetDefaultPresetFilePath()
+    {
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string saveDir = Path.Combine(appData, "NodeAudioRepeater", "Presets");
+        return Path.Combine(saveDir, "routing_preset.json");
     }
 
     private void OnMeterTick(object? sender, EventArgs e)
@@ -788,7 +1155,6 @@ public sealed class MainViewModel : ViewModelBase
         foreach (var n in Nodes)
         {
             float peak = _audioService.GetPeakLevel(n.Id);
-            // Decay smoothing
             if (peak < n.PeakLevel)
             {
                 n.PeakLevel = Math.Max(0f, n.PeakLevel - 0.05f);
@@ -797,6 +1163,21 @@ public sealed class MainViewModel : ViewModelBase
             {
                 n.PeakLevel = peak;
             }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _meterTimer.Stop();
+        _meterTimer.Tick -= OnMeterTick;
+        UnsubscribeFromDeviceEvents();
+
+        if (_ownsAudioService)
+        {
+            _audioService.Dispose();
         }
     }
 }

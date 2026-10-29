@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Interfaces;
@@ -139,6 +138,10 @@ public sealed class DesktopAudioService : IDisposable
 
     public float GetPeakLevel(string nodeId)
     {
+        float planPeak = _engine.GetNodePeakLevel(nodeId);
+        if (planPeak > 0f)
+            return planPeak;
+
         return _nodePeakLevels.GetValueOrDefault(nodeId, 0.0f);
     }
 
@@ -158,43 +161,6 @@ public sealed class DesktopAudioService : IDisposable
         }
 
         return new Core.Mocks.MockAudioStreamClient(device, config);
-    }
-
-    private void OnStreamDataReceived(string deviceId, Span<float> buffer, int frameCount, int channelCount)
-    {
-        if (buffer.IsEmpty) return;
-
-        // Route data into audio engine
-        if (_engine.Graph != null)
-        {
-            var node = _engine.Graph.Nodes.FirstOrDefault(n =>
-                (n is InputDeviceNode inNode && inNode.DeviceId.Equals(deviceId, StringComparison.OrdinalIgnoreCase)) ||
-                (n is OutputDeviceNode outNode && outNode.DeviceId.Equals(deviceId, StringComparison.OrdinalIgnoreCase)));
-
-            if (node is InputDeviceNode inDevice)
-            {
-                _engine.HandleCaptureCallback(inDevice.Id, buffer, frameCount, channelCount);
-            }
-            else if (node is OutputDeviceNode outDevice)
-            {
-                _engine.HandleRenderCallback(outDevice.Id, buffer, frameCount, channelCount);
-            }
-
-            // Calculate instantaneous peak level for meter
-            float peak = 0f;
-            int total = frameCount * channelCount;
-            int step = Math.Max(1, total / 32); // Sub-sample for minimal CPU cost
-            for (int i = 0; i < total; i += step)
-            {
-                float abs = Math.Abs(buffer[i]);
-                if (abs > peak) peak = abs;
-            }
-
-            if (node != null)
-            {
-                _nodePeakLevels[node.Id] = Math.Clamp(peak, 0.0f, 1.5f);
-            }
-        }
     }
 
     public void Dispose()
