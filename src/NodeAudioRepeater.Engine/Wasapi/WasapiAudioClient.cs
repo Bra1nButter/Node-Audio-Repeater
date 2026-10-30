@@ -9,7 +9,7 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Low-level WASAPI audio client wrapper handling Exclusive & Shared mode initialization,
-/// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED retry protocol, IAudioClient3 integration, and event binding.
+/// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED retry protocol, IAudioClient3 integration, and native MixFormat fallback.
 /// </summary>
 public sealed class WasapiAudioClient : IDisposable
 {
@@ -22,10 +22,12 @@ public sealed class WasapiAudioClient : IDisposable
 
     private readonly MMDevice _mmDevice;
     private AudioClient? _client;
+    private WaveFormat? _negotiatedWaveFormat;
     private bool _isExclusive;
     private bool _disposed;
 
     public AudioClient Client => _client ?? throw new InvalidOperationException("Audio client is not initialized.");
+    public WaveFormat? NegotiatedWaveFormat => _negotiatedWaveFormat;
     public bool IsInitialized => _client != null;
     public bool IsExclusive => _isExclusive;
     public int BufferSize => Client.BufferSize;
@@ -39,10 +41,6 @@ public sealed class WasapiAudioClient : IDisposable
         _mmDevice = mmDevice ?? throw new ArgumentNullException(nameof(mmDevice));
     }
 
-    /// <summary>
-    /// Initializes the audio stream in Exclusive or Shared mode based on the configuration.
-    /// Handles buffer alignment retry and shared mode fallback automatically.
-    /// </summary>
     public void Initialize(AudioStreamConfig config, IntPtr eventHandle, WaveFormat waveFormat)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -55,6 +53,7 @@ public sealed class WasapiAudioClient : IDisposable
             {
                 InitializeExclusive(config, eventHandle, waveFormat);
                 _isExclusive = true;
+                _negotiatedWaveFormat = waveFormat;
                 return;
             }
             catch (COMException ex) when (config.AutoFallbackToShared &&
@@ -62,7 +61,6 @@ public sealed class WasapiAudioClient : IDisposable
                                            ex.HResult == AUDCLNT_E_DEVICE_IN_USE ||
                                            ex.HResult == AUDCLNT_E_UNSUPPORTED_FORMAT))
             {
-                // Graceful fallback to Low-Latency Shared Mode
                 DisposeClient();
             }
         }
@@ -91,13 +89,11 @@ public sealed class WasapiAudioClient : IDisposable
         }
         catch (COMException ex) when (ex.HResult == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED)
         {
-            // Query aligned buffer size in frames from the client
             int alignedFrames = _client.BufferSize;
             long alignedHns = ComputeHnsDuration(alignedFrames, sampleRate);
 
             DisposeClient();
 
-            // Re-acquire client and re-initialize with hardware-aligned duration
             _client = _mmDevice.CreateAudioClient();
             _client.Initialize(
                 AudioClientShareMode.Exclusive,
@@ -116,7 +112,7 @@ public sealed class WasapiAudioClient : IDisposable
         _client = _mmDevice.CreateAudioClient();
         bool initialized = false;
 
-        // Attempt low-latency IAudioClient3 initialization first
+        // 1. Try low-latency IAudioClient3 with requested format
         if (_client.SupportsAudioClient3)
         {
             try
@@ -145,6 +141,7 @@ public sealed class WasapiAudioClient : IDisposable
                     waveFormat,
                     Guid.Empty);
 
+                _negotiatedWaveFormat = waveFormat;
                 initialized = true;
             }
             catch (COMException)
@@ -155,36 +152,56 @@ public sealed class WasapiAudioClient : IDisposable
             }
         }
 
-        // Fallback to standard WASAPI Shared Mode
+        // 2. Try standard WASAPI Shared Mode with AutoConvertPcm for requested format
         if (!initialized)
         {
+            try
+            {
+                long defaultPeriodHns = _client.DefaultDevicePeriod;
+                _client.Initialize(
+                    AudioClientShareMode.Shared,
+                    AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality,
+                    defaultPeriodHns,
+                    0,
+                    waveFormat,
+                    Guid.Empty);
+
+                _negotiatedWaveFormat = waveFormat;
+                initialized = true;
+            }
+            catch (COMException)
+            {
+                DisposeClient();
+                _client = _mmDevice.CreateAudioClient();
+                initialized = false;
+            }
+        }
+
+        // 3. Fallback to native device MixFormat so channel/bit-depth mismatches never fail hardware initialization
+        if (!initialized)
+        {
+            var mixFormat = _client.MixFormat;
             long defaultPeriodHns = _client.DefaultDevicePeriod;
             _client.Initialize(
                 AudioClientShareMode.Shared,
-                AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality,
+                AudioClientStreamFlags.EventCallback,
                 defaultPeriodHns,
                 0,
-                waveFormat,
+                mixFormat,
                 Guid.Empty);
+
+            _negotiatedWaveFormat = mixFormat;
         }
 
         _client.SetEventHandle(eventHandle);
     }
 
-    /// <summary>
-    /// Computes WASAPI duration in 100-nanosecond units (HNS) for a given frame count and sample rate.
-    /// Uses 64-bit integer arithmetic with midpoint half-sample bias for exact rounding and zero clock drift.
-    /// </summary>
     public static long ComputeHnsDuration(int frameCount, int sampleRate)
     {
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "Sample rate must be positive.");
         return ((long)frameCount * 10_000_000L + (sampleRate / 2)) / sampleRate;
     }
 
-    /// <summary>
-    /// Reconstructs the exact frame count from a WASAPI 100-nanosecond duration.
-    /// Uses 64-bit integer arithmetic with midpoint half-divisor bias for 100% bijective round-trip recovery.
-    /// </summary>
     public static int ComputeFrameCountFromHns(long hnsDuration, int sampleRate)
     {
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "Sample rate must be positive.");

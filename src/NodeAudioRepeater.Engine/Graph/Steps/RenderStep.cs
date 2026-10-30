@@ -18,12 +18,16 @@ public sealed class RenderStep : IGraphExecutionStep
         StepName = $"Render:{nodeName}";
         _ringBuffer = ringBuffer ?? throw new ArgumentNullException(nameof(ringBuffer));
         _inputSlot = inputSlot;
-        _channels = channels;
+        _channels = Math.Max(1, channels);
     }
 
     public void Execute(GraphExecutionContext context)
     {
-        int totalFloats = context.FrameCount * _channels;
+        int frames = context.GetSlotFrames(_inputSlot);
+        int maxFrames = context.Pool.SlotCapacityFloats / _channels;
+        if (frames > maxFrames) frames = maxFrames;
+
+        int totalFloats = frames * _channels;
         Span<float> src = context.Pool.GetSlot(_inputSlot, totalFloats);
 
         _ringBuffer.Write(src);

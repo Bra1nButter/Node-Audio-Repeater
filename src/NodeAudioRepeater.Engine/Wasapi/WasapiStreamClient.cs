@@ -11,7 +11,7 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Production implementation of IAudioStreamClient managing real-time WASAPI capture and render,
-/// dedicated MMCSS Pro Audio threading, event-driven loops, and automatic device invalidation recovery.
+/// dedicated MMCSS Pro Audio threading, event-driven loops, and transparent hardware format adaptation.
 /// </summary>
 public sealed class WasapiStreamClient : IAudioStreamClient
 {
@@ -22,6 +22,7 @@ public sealed class WasapiStreamClient : IAudioStreamClient
     private readonly object _lifecycleLock = new();
 
     private WasapiAudioClient? _audioClient;
+    private AudioFormat _hardwareFormat;
     private Thread? _workerThread;
     private AudioCallback? _callback;
     private TimerResolutionScope? _timerScope;
@@ -31,6 +32,7 @@ public sealed class WasapiStreamClient : IAudioStreamClient
     private readonly WaitHandle[] _waitHandles;
 
     private float[]? _conversionBuffer;
+    private float[]? _channelAdaptBuffer;
     private volatile bool _isRunning;
     private bool _disposed;
 
@@ -49,6 +51,7 @@ public sealed class WasapiStreamClient : IAudioStreamClient
         _device = device ?? throw new ArgumentNullException(nameof(device));
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _streamFormat = config.TargetFormat;
+        _hardwareFormat = _streamFormat;
 
         _waitHandles = new WaitHandle[] { _bufferReadyEvent, _stopEvent };
     }
@@ -71,12 +74,20 @@ public sealed class WasapiStreamClient : IAudioStreamClient
             _stopEvent.Reset();
             _bufferReadyEvent.Reset();
 
-            WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat);
+            WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat, _config.ExclusiveMode);
             _audioClient = new WasapiAudioClient(_mmDevice);
             _audioClient.Initialize(_config, _bufferReadyEvent.SafeWaitHandle.DangerousGetHandle(), waveFormat);
 
+            var negotiated = _audioClient.NegotiatedWaveFormat ?? waveFormat;
+            var hwEncoding = (negotiated.Encoding == WaveFormatEncoding.IeeeFloat || negotiated.BitsPerSample == 32)
+                ? AudioEncoding.IeeeFloat
+                : AudioEncoding.Pcm;
+            _hardwareFormat = new AudioFormat(negotiated.SampleRate, negotiated.BitsPerSample, negotiated.Channels, hwEncoding);
+
             int maxFrames = Math.Max(Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2, 8192);
-            _conversionBuffer = new float[maxFrames * _streamFormat.Channels];
+            int maxCh = Math.Max(_streamFormat.Channels, _hardwareFormat.Channels);
+            _conversionBuffer = new float[maxFrames * maxCh];
+            _channelAdaptBuffer = new float[maxFrames * maxCh];
 
             _timerScope?.Dispose();
             _timerScope = TimerResolutionScope.Acquire();
@@ -193,29 +204,46 @@ public sealed class WasapiStreamClient : IAudioStreamClient
                     try
                     {
                         bool isSilent = (bufferFlags & AudioClientBufferFlags.Silent) != 0;
-                        int requiredFloats = numFramesRead * _streamFormat.Channels;
-                        if (_conversionBuffer == null || _conversionBuffer.Length < requiredFloats)
+                        int hwChannels = _hardwareFormat.Channels;
+                        int targetChannels = _streamFormat.Channels;
+                        int hwFloats = numFramesRead * hwChannels;
+
+                        if (_conversionBuffer == null || _conversionBuffer.Length < hwFloats)
                         {
-                            _conversionBuffer = new float[requiredFloats * 2];
+                            _conversionBuffer = new float[hwFloats * 2];
                         }
-                        Span<float> span = _conversionBuffer.AsSpan(0, requiredFloats);
+                        Span<float> hwSpan = _conversionBuffer.AsSpan(0, hwFloats);
 
                         if (isSilent)
                         {
-                            span.Clear();
+                            hwSpan.Clear();
                         }
                         else
                         {
                             BufferConverter.ConvertToFloat32(
                                 pData,
-                                span,
+                                hwSpan,
                                 numFramesRead,
-                                _streamFormat.Channels,
-                                _streamFormat.BitDepth,
-                                _streamFormat.Encoding);
+                                hwChannels,
+                                _hardwareFormat.BitDepth,
+                                _hardwareFormat.Encoding);
                         }
 
-                        _callback?.Invoke(span, numFramesRead, _streamFormat.Channels);
+                        if (hwChannels == targetChannels)
+                        {
+                            _callback?.Invoke(hwSpan, numFramesRead, targetChannels);
+                        }
+                        else
+                        {
+                            int targetFloats = numFramesRead * targetChannels;
+                            if (_channelAdaptBuffer == null || _channelAdaptBuffer.Length < targetFloats)
+                            {
+                                _channelAdaptBuffer = new float[targetFloats * 2];
+                            }
+                            Span<float> outSpan = _channelAdaptBuffer.AsSpan(0, targetFloats);
+                            AdaptChannels(hwSpan, outSpan, numFramesRead, hwChannels, targetChannels);
+                            _callback?.Invoke(outSpan, numFramesRead, targetChannels);
+                        }
                     }
                     finally
                     {
@@ -277,18 +305,17 @@ public sealed class WasapiStreamClient : IAudioStreamClient
             if (audioClient == null) return;
             var renderClient = audioClient.AudioRenderClient;
             int totalBufferFrames = audioClient.BufferSize;
-            int channels = _streamFormat.Channels;
+            int hwChannels = _hardwareFormat.Channels;
+            int streamChannels = _streamFormat.Channels;
             bool isExclusive = audioClient.IsExclusive;
 
-            // In Exclusive Mode, WASAPI requires pre-filling the full buffer before Start().
-            // In Shared Mode, only pre-fill a minimal quantum (e.g. _config.BufferFrameSize) so we don't introduce 20ms of startup lag!
             int prefillFrames = isExclusive ? totalBufferFrames : Math.Min(_config.BufferFrameSize, totalBufferFrames);
             if (prefillFrames > 0)
             {
                 IntPtr initialBuffer = renderClient.GetBuffer(prefillFrames);
                 unsafe
                 {
-                    int byteCount = prefillFrames * _streamFormat.BytesPerFrame;
+                    int byteCount = prefillFrames * _hardwareFormat.BytesPerFrame;
                     new Span<byte>((void*)initialBuffer, byteCount).Clear();
                 }
                 renderClient.ReleaseBuffer(prefillFrames, AudioClientBufferFlags.Silent);
@@ -329,23 +356,44 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
                 try
                 {
-                    int requiredFloats = framesToWrite * channels;
-                    if (_conversionBuffer == null || _conversionBuffer.Length < requiredFloats)
+                    int streamFloats = framesToWrite * streamChannels;
+                    if (_conversionBuffer == null || _conversionBuffer.Length < streamFloats)
                     {
-                        _conversionBuffer = new float[requiredFloats * 2];
+                        _conversionBuffer = new float[streamFloats * 2];
                     }
-                    Span<float> span = _conversionBuffer.AsSpan(0, requiredFloats);
-                    span.Clear();
+                    Span<float> streamSpan = _conversionBuffer.AsSpan(0, streamFloats);
+                    streamSpan.Clear();
 
-                    _callback?.Invoke(span, framesToWrite, channels);
+                    _callback?.Invoke(streamSpan, framesToWrite, streamChannels);
 
-                    BufferConverter.ConvertFromFloat32(
-                        span,
-                        pDst,
-                        framesToWrite,
-                        channels,
-                        _streamFormat.BitDepth,
-                        _streamFormat.Encoding);
+                    if (streamChannels == hwChannels)
+                    {
+                        BufferConverter.ConvertFromFloat32(
+                            streamSpan,
+                            pDst,
+                            framesToWrite,
+                            hwChannels,
+                            _hardwareFormat.BitDepth,
+                            _hardwareFormat.Encoding);
+                    }
+                    else
+                    {
+                        int hwFloats = framesToWrite * hwChannels;
+                        if (_channelAdaptBuffer == null || _channelAdaptBuffer.Length < hwFloats)
+                        {
+                            _channelAdaptBuffer = new float[hwFloats * 2];
+                        }
+                        Span<float> hwSpan = _channelAdaptBuffer.AsSpan(0, hwFloats);
+                        AdaptChannels(streamSpan, hwSpan, framesToWrite, streamChannels, hwChannels);
+
+                        BufferConverter.ConvertFromFloat32(
+                            hwSpan,
+                            pDst,
+                            framesToWrite,
+                            hwChannels,
+                            _hardwareFormat.BitDepth,
+                            _hardwareFormat.Encoding);
+                    }
                 }
                 catch
                 {
@@ -392,9 +440,51 @@ public sealed class WasapiStreamClient : IAudioStreamClient
         }
     }
 
-    private static WaveFormat ConvertToWaveFormat(AudioFormat format)
+    private static void AdaptChannels(ReadOnlySpan<float> src, Span<float> dst, int frames, int inCh, int outCh)
     {
-        if (format.IsFloat)
+        if (inCh == 1 && outCh >= 2)
+        {
+            for (int f = 0; f < frames; f++)
+            {
+                float mono = src[f];
+                int baseOut = f * outCh;
+                dst[baseOut] = mono;
+                dst[baseOut + 1] = mono;
+                for (int c = 2; c < outCh; c++) dst[baseOut + c] = 0f;
+            }
+            return;
+        }
+
+        if (inCh >= 2 && outCh == 1)
+        {
+            for (int f = 0; f < frames; f++)
+            {
+                int baseIn = f * inCh;
+                dst[f] = 0.5f * (src[baseIn] + src[baseIn + 1]);
+            }
+            return;
+        }
+
+        int minCh = Math.Min(inCh, outCh);
+        for (int f = 0; f < frames; f++)
+        {
+            int baseIn = f * inCh;
+            int baseOut = f * outCh;
+            for (int c = 0; c < minCh; c++)
+            {
+                dst[baseOut + c] = src[baseIn + c];
+            }
+            for (int c = minCh; c < outCh; c++)
+            {
+                dst[baseOut + c] = 0f;
+            }
+        }
+    }
+
+    private static WaveFormat ConvertToWaveFormat(AudioFormat format, bool exclusiveMode)
+    {
+        // In Shared Mode, always prefer IEEE Float32 for maximum compatibility with Windows Audio Engine AutoConvertPcm
+        if (!exclusiveMode || format.IsFloat)
         {
             return WaveFormat.CreateIeeeFloatWaveFormat(format.SampleRate, format.Channels);
         }

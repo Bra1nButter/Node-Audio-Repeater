@@ -5,6 +5,7 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Applies multi-channel format transformation (e.g. Mono -> Stereo, 5.1 -> Stereo).
+/// Preserves the slot's active frame count across multi-rate pipelines.
 /// </summary>
 public sealed class ChannelMatrixStep : IGraphExecutionStep
 {
@@ -24,9 +25,14 @@ public sealed class ChannelMatrixStep : IGraphExecutionStep
 
     public void Execute(GraphExecutionContext context)
     {
-        Span<float> input = context.Pool.GetSlot(_inputSlot, context.FrameCount * _router.InputChannels);
-        Span<float> output = context.Pool.GetSlot(_outputSlot, context.FrameCount * _router.OutputChannels);
+        int frames = context.GetSlotFrames(_inputSlot);
+        int maxFrames = context.Pool.SlotCapacityFloats / Math.Max(_router.InputChannels, _router.OutputChannels);
+        if (frames > maxFrames) frames = maxFrames;
 
-        _router.Process(input, output, context.FrameCount);
+        Span<float> input = context.Pool.GetSlot(_inputSlot, frames * _router.InputChannels);
+        Span<float> output = context.Pool.GetSlot(_outputSlot, frames * _router.OutputChannels);
+
+        _router.Process(input, output, frames);
+        context.SetSlotFrames(_outputSlot, frames);
     }
 }

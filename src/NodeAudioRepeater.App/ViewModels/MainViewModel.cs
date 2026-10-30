@@ -30,11 +30,18 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public const double LogicalCanvasHeight = 2000.0;
     public const double MinimapScale = 0.08;
 
+    // Layout constants ensuring zero overlap between 260x270 node cards
+    public const double InputColumnX = 60.0;
+    public const double MixerColumnX = 480.0;
+    public const double OutputColumnX = 900.0;
+    public const double VerticalNodeSpacing = 310.0;
+
     private readonly DesktopAudioService _audioService;
     private readonly bool _ownsAudioService;
     private readonly StringDslService _dslService;
     private readonly PresetManager _presetManager;
     private readonly AppSettingsService _settingsService;
+    private readonly QualityModeResolver _qualityModeResolver = new();
     private readonly DispatcherTimer _meterTimer;
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
@@ -66,6 +73,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool _startMinimized;
     private bool _enableXrunProtection = true;
     private bool _enableExclusiveModeByDefault;
+    private bool _autoCreateRepeaterOnDirectConnect = true;
 
     // Table Route Creator state
     private NodeViewModel? _selectedNewRouteSource;
@@ -88,6 +96,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
     public static int[] AvailableChannels => [1, 2, 6, 8];
+
+    public bool AutoCreateRepeaterOnDirectConnect
+    {
+        get => _autoCreateRepeaterOnDirectConnect;
+        set => SetProperty(ref _autoCreateRepeaterOnDirectConnect, value);
+    }
 
     public AppViewMode CurrentViewMode
     {
@@ -294,7 +308,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         set => SetProperty(ref _showMinimap, value);
     }
 
-    // Settings properties
     public bool IsSettingsOpen
     {
         get => _isSettingsOpen;
@@ -691,8 +704,92 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
+    /// Automatically evaluates and updates SampleRate, BitDepth, and Channels on nodes configured
+    /// with QualityMode.AutoBestSource or QualityMode.AutoWorstSource using QualityModeResolver.
+    /// </summary>
+    public void ResolveAutoQualityModes()
+    {
+        bool wasSyncing = _isSyncing;
+        _isSyncing = true;
+        try
+        {
+            // Pass 1: Resolve Repeater / Mixer nodes from their connected Input sources
+            foreach (var node in Nodes.Where(n => n.IsMixerNode))
+            {
+                if (node.QualityMode == QualityMode.Manual)
+                    continue;
+
+                var incomingSources = Connections
+                    .Where(c => c.TargetPin.OwnerNode == node)
+                    .Select(c => c.SourcePin.OwnerNode)
+                    .ToList();
+
+                if (incomingSources.Count == 0)
+                    continue;
+
+                var sourceFormats = incomingSources
+                    .Select(s => new AudioFormat(
+                        s.SampleRate,
+                        s.BitDepth,
+                        s.Channels,
+                        s.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm))
+                    .ToList();
+
+                var fallback = new AudioFormat(
+                    node.SampleRate,
+                    node.BitDepth,
+                    node.Channels,
+                    node.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm);
+
+                var resolved = _qualityModeResolver.Resolve(node.QualityMode, sourceFormats, fallback);
+                node.SampleRate = resolved.SampleRate;
+                node.BitDepth = resolved.BitDepth;
+                node.Channels = resolved.Channels;
+            }
+
+            // Pass 2: Resolve Output nodes if they are explicitly set to AutoBestSource or AutoWorstSource
+            foreach (var node in Nodes.Where(n => n.IsOutputDevice))
+            {
+                if (node.QualityMode == QualityMode.Manual)
+                    continue;
+
+                var incomingSources = Connections
+                    .Where(c => c.TargetPin.OwnerNode == node)
+                    .Select(c => c.SourcePin.OwnerNode)
+                    .ToList();
+
+                if (incomingSources.Count == 0)
+                    continue;
+
+                var sourceFormats = incomingSources
+                    .Select(s => new AudioFormat(
+                        s.SampleRate,
+                        s.BitDepth,
+                        s.Channels,
+                        s.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm))
+                    .ToList();
+
+                var fallback = new AudioFormat(
+                    node.SampleRate,
+                    node.BitDepth,
+                    node.Channels,
+                    node.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm);
+
+                var resolved = _qualityModeResolver.Resolve(node.QualityMode, sourceFormats, fallback);
+                node.SampleRate = resolved.SampleRate;
+                node.BitDepth = resolved.BitDepth;
+                node.Channels = resolved.Channels;
+            }
+        }
+        finally
+        {
+            _isSyncing = wasSyncing;
+        }
+    }
+
+    /// <summary>
     /// Discovers and displays all active capture and render devices in the system on the graph and table.
-    /// Ensures a central repeater/mixer exists and arranges all nodes cleanly.
+    /// Ensures non-overlapping layout and full repeater compatibility.
     /// </summary>
     public void PopulateAllSystemDevices()
     {
@@ -706,15 +803,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             foreach (var capDev in AvailableCaptureDevices)
             {
-                bool exists = Nodes.Any(n => n.IsInputDevice && string.Equals(n.DeviceId, capDev.Id, StringComparison.OrdinalIgnoreCase));
-                if (!exists)
+                var existing = Nodes.FirstOrDefault(n => n.IsInputDevice && string.Equals(n.DeviceId, capDev.Id, StringComparison.OrdinalIgnoreCase));
+                if (existing == null)
                 {
                     int idx = Nodes.Count(n => n.IsInputDevice) + 1;
                     string id = $"in-sys-{idx}";
                     while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
                         id = $"in-sys-{++idx}";
 
-                    var inNode = new NodeViewModel(id, capDev.Name, AudioNodeType.InputDevice, 60, 60 + ((idx - 1) * 210))
+                    var inNode = new NodeViewModel(id, capDev.Name, AudioNodeType.InputDevice, InputColumnX, 50 + ((idx - 1) * VerticalNodeSpacing))
                     {
                         DeviceId = capDev.Id,
                         DeviceDisplayName = capDev.Name,
@@ -723,16 +820,25 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         BitDepth = capDev.DefaultFormat.BitDepth,
                         Channels = capDev.DefaultFormat.Channels,
                         ExclusiveMode = _enableExclusiveModeByDefault,
+                        QualityMode = QualityMode.AutoBestSource,
                         Volume = 1.0f
                     };
                     AddNodeInternal(inNode);
                     addedInputs++;
                 }
+                else
+                {
+                    existing.Name = capDev.Name;
+                    existing.DeviceDisplayName = capDev.Name;
+                    existing.SampleRate = capDev.DefaultFormat.SampleRate;
+                    existing.BitDepth = capDev.DefaultFormat.BitDepth;
+                    existing.Channels = capDev.DefaultFormat.Channels;
+                }
             }
 
             if (!Nodes.Any(n => n.IsMixerNode))
             {
-                var mixer = new NodeViewModel("repeater-main", "Центральный Повторитель", AudioNodeType.Mixer, 440, 160)
+                var mixer = new NodeViewModel("repeater-main", "Узел-Повторитель 1", AudioNodeType.Mixer, MixerColumnX, 50)
                 {
                     BufferFrameSize = _masterBufferFrameSize,
                     SampleRate = 48000,
@@ -747,15 +853,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
             foreach (var renDev in AvailableRenderDevices)
             {
-                bool exists = Nodes.Any(n => n.IsOutputDevice && string.Equals(n.DeviceId, renDev.Id, StringComparison.OrdinalIgnoreCase));
-                if (!exists)
+                var existing = Nodes.FirstOrDefault(n => n.IsOutputDevice && string.Equals(n.DeviceId, renDev.Id, StringComparison.OrdinalIgnoreCase));
+                if (existing == null)
                 {
                     int idx = Nodes.Count(n => n.IsOutputDevice) + 1;
                     string id = $"out-sys-{idx}";
                     while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
                         id = $"out-sys-{++idx}";
 
-                    var outNode = new NodeViewModel(id, renDev.Name, AudioNodeType.OutputDevice, 820, 60 + ((idx - 1) * 210))
+                    var outNode = new NodeViewModel(id, renDev.Name, AudioNodeType.OutputDevice, OutputColumnX, 50 + ((idx - 1) * VerticalNodeSpacing))
                     {
                         DeviceId = renDev.Id,
                         DeviceDisplayName = renDev.Name,
@@ -764,10 +870,19 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                         BitDepth = renDev.DefaultFormat.BitDepth,
                         Channels = renDev.DefaultFormat.Channels,
                         ExclusiveMode = _enableExclusiveModeByDefault,
+                        QualityMode = QualityMode.Manual,
                         Volume = 1.0f
                     };
                     AddNodeInternal(outNode);
                     addedOutputs++;
+                }
+                else
+                {
+                    existing.Name = renDev.Name;
+                    existing.DeviceDisplayName = renDev.Name;
+                    existing.SampleRate = renDev.DefaultFormat.SampleRate;
+                    existing.BitDepth = renDev.DefaultFormat.BitDepth;
+                    existing.Channels = renDev.DefaultFormat.Channels;
                 }
             }
 
@@ -778,6 +893,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             _isSyncing = false;
         }
 
+        ResolveAutoQualityModes();
         UpdateDefaultRouteSelections();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
@@ -797,7 +913,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
 
         SyncGraphToDslAndTable();
-        StatusMessage = "Узлы автоматически выровнены по колонкам.";
+        StatusMessage = "Узлы автоматически выровнены по колонкам без перекрытий.";
     }
 
     private void AutoLayoutNodesCore()
@@ -808,20 +924,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         for (int i = 0; i < inputs.Count; i++)
         {
-            inputs[i].X = 60;
-            inputs[i].Y = 60 + (i * 220);
+            inputs[i].X = InputColumnX;
+            inputs[i].Y = 50 + (i * VerticalNodeSpacing);
         }
 
         for (int i = 0; i < mixers.Count; i++)
         {
-            mixers[i].X = 430;
-            mixers[i].Y = 100 + (i * 220);
+            mixers[i].X = MixerColumnX;
+            mixers[i].Y = 50 + (i * VerticalNodeSpacing);
         }
 
         for (int i = 0; i < outputs.Count; i++)
         {
-            outputs[i].X = 800;
-            outputs[i].Y = 60 + (i * 220);
+            outputs[i].X = OutputColumnX;
+            outputs[i].Y = 50 + (i * VerticalNodeSpacing);
         }
 
         foreach (var conn in Connections)
@@ -841,7 +957,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             newId = $"{source.Id}-copy-{++suffix}";
         }
 
-        var copy = new NodeViewModel(newId, $"{source.Name} (Копия)", source.NodeType, source.X + 40, source.Y + 40)
+        var copy = new NodeViewModel(newId, $"{source.Name} (Копия)", source.NodeType, source.X + 40, source.Y + VerticalNodeSpacing)
         {
             DeviceId = source.DeviceId,
             DeviceDisplayName = source.DeviceDisplayName,
@@ -857,6 +973,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         };
 
         AddNodeInternal(copy);
+        ResolveAutoQualityModes();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
         StatusMessage = $"Создана копия узла '{source.Name}'.";
@@ -1017,19 +1134,20 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var capDev = AvailableCaptureDevices.FirstOrDefault();
         var renDev = AvailableRenderDevices.FirstOrDefault();
 
-        var inNode = new NodeViewModel("in-mic", capDev?.Name ?? "Микрофон / Вход", AudioNodeType.InputDevice, 60, 100)
+        var inNode = new NodeViewModel("in-mic", capDev?.Name ?? "Микрофон / Вход", AudioNodeType.InputDevice, InputColumnX, 60)
         {
             DeviceId = capDev?.Id ?? Guid.NewGuid().ToString(),
             DeviceDisplayName = capDev?.Name ?? "Аудиовход WASAPI",
             BufferFrameSize = 64,
-            SampleRate = 48000,
-            BitDepth = 24,
-            Channels = 2,
+            SampleRate = capDev?.DefaultFormat.SampleRate ?? 48000,
+            BitDepth = capDev?.DefaultFormat.BitDepth ?? 24,
+            Channels = capDev?.DefaultFormat.Channels ?? 2,
             ExclusiveMode = _enableExclusiveModeByDefault,
+            QualityMode = QualityMode.AutoBestSource,
             Volume = 1.0f
         };
 
-        var repeaterNode = new NodeViewModel("repeater-main", "Узел-Повторитель 1", AudioNodeType.Mixer, 380, 140)
+        var repeaterNode = new NodeViewModel("repeater-main", "Узел-Повторитель 1", AudioNodeType.Mixer, MixerColumnX, 60)
         {
             BufferFrameSize = 64,
             SampleRate = 48000,
@@ -1040,15 +1158,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             Volume = 1.0f
         };
 
-        var outNode = new NodeViewModel("out-speakers", renDev?.Name ?? "Динамики / Выход", AudioNodeType.OutputDevice, 720, 100)
+        var outNode = new NodeViewModel("out-speakers", renDev?.Name ?? "Динамики / Выход", AudioNodeType.OutputDevice, OutputColumnX, 60)
         {
             DeviceId = renDev?.Id ?? Guid.NewGuid().ToString(),
             DeviceDisplayName = renDev?.Name ?? "Аудиовыход WASAPI",
             BufferFrameSize = 64,
-            SampleRate = 48000,
-            BitDepth = 24,
-            Channels = 2,
+            SampleRate = renDev?.DefaultFormat.SampleRate ?? 48000,
+            BitDepth = renDev?.DefaultFormat.BitDepth ?? 24,
+            Channels = renDev?.DefaultFormat.Channels ?? 2,
             ExclusiveMode = _enableExclusiveModeByDefault,
+            QualityMode = QualityMode.Manual,
             Volume = 1.0f
         };
 
@@ -1059,6 +1178,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ConnectPins(inNode.OutputPins[0], repeaterNode.InputPins[0]);
         ConnectPins(repeaterNode.OutputPins[0], outNode.InputPins[0]);
 
+        ResolveAutoQualityModes();
         UpdateDefaultRouteSelections();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
@@ -1073,14 +1193,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             id = $"in-{++count}";
 
         var dev = AvailableCaptureDevices.ElementAtOrDefault(count - 1) ?? AvailableCaptureDevices.FirstOrDefault();
-        var node = new NodeViewModel(id, dev?.Name ?? $"Вход {count}", AudioNodeType.InputDevice, 60, 80 + (count * 90))
+        var node = new NodeViewModel(id, dev?.Name ?? $"Вход {count}", AudioNodeType.InputDevice, InputColumnX, 50 + ((count - 1) * VerticalNodeSpacing))
         {
             DeviceId = dev?.Id ?? Guid.NewGuid().ToString(),
             DeviceDisplayName = dev?.Name ?? "WASAPI Вход",
             BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = 48000,
-            BitDepth = 24,
-            Channels = 2,
+            SampleRate = dev?.DefaultFormat.SampleRate ?? 48000,
+            BitDepth = dev?.DefaultFormat.BitDepth ?? 24,
+            Channels = dev?.DefaultFormat.Channels ?? 2,
             ExclusiveMode = _enableExclusiveModeByDefault
         };
         AddNodeInternal(node);
@@ -1096,7 +1216,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
             id = $"repeater-{++count}";
 
-        var node = new NodeViewModel(id, $"Повторитель {count}", AudioNodeType.Mixer, 380, 80 + (count * 90))
+        var node = new NodeViewModel(id, $"Повторитель {count}", AudioNodeType.Mixer, MixerColumnX, 50 + ((count - 1) * VerticalNodeSpacing))
         {
             BufferFrameSize = _masterBufferFrameSize,
             SampleRate = 48000,
@@ -1119,14 +1239,14 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             id = $"out-{++count}";
 
         var dev = AvailableRenderDevices.ElementAtOrDefault(count - 1) ?? AvailableRenderDevices.FirstOrDefault();
-        var node = new NodeViewModel(id, dev?.Name ?? $"Выход {count}", AudioNodeType.OutputDevice, 720, 80 + (count * 90))
+        var node = new NodeViewModel(id, dev?.Name ?? $"Выход {count}", AudioNodeType.OutputDevice, OutputColumnX, 50 + ((count - 1) * VerticalNodeSpacing))
         {
             DeviceId = dev?.Id ?? Guid.NewGuid().ToString(),
             DeviceDisplayName = dev?.Name ?? "WASAPI Выход",
             BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = 48000,
-            BitDepth = 24,
-            Channels = 2,
+            SampleRate = dev?.DefaultFormat.SampleRate ?? 48000,
+            BitDepth = dev?.DefaultFormat.BitDepth ?? 24,
+            Channels = dev?.DefaultFormat.Channels ?? 2,
             ExclusiveMode = _enableExclusiveModeByDefault
         };
         AddNodeInternal(node);
@@ -1145,6 +1265,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Nodes.Add(node);
     }
 
+    /// <summary>
+    /// Connects two pins. If the user connects an InputDevice node directly to an OutputDevice node,
+    /// automatically creates and inserts a Repeater (Mixer) node between them: Input -> Repeater -> Output.
+    /// </summary>
     public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin)
     {
         if (sourcePin == null || targetPin == null) return false;
@@ -1155,7 +1279,83 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         if (outPin.OwnerNode == inPin.OwnerNode) return false;
 
-        if (Connections.Any(c => c.SourcePin == outPin && c.TargetPin == inPin))
+        // Automatic Repeater creation when connecting InputDevice directly to OutputDevice (#3)
+        if (_autoCreateRepeaterOnDirectConnect &&
+            outPin.OwnerNode.IsInputDevice &&
+            inPin.OwnerNode.IsOutputDevice)
+        {
+            // Check if a repeater already bridges these exact two nodes
+            var existingBridge = Nodes.FirstOrDefault(n =>
+                n.IsMixerNode &&
+                Connections.Any(c => c.SourcePin.OwnerNode == outPin.OwnerNode && c.TargetPin.OwnerNode == n) &&
+                Connections.Any(c => c.SourcePin.OwnerNode == n && c.TargetPin.OwnerNode == inPin.OwnerNode));
+
+            if (existingBridge != null)
+            {
+                return false;
+            }
+
+            int repIndex = Nodes.Count(n => n.IsMixerNode) + 1;
+            string repId = $"repeater-{repIndex}";
+            while (Nodes.Any(n => string.Equals(n.Id, repId, StringComparison.OrdinalIgnoreCase)))
+            {
+                repId = $"repeater-{++repIndex}";
+            }
+
+            double midX = (outPin.OwnerNode.X + inPin.OwnerNode.X) * 0.5;
+            double midY = (outPin.OwnerNode.Y + inPin.OwnerNode.Y) * 0.5;
+
+            // Ensure the new repeater does not overlap any existing mixer node
+            while (Nodes.Any(n => Math.Abs(n.X - midX) < 220 && Math.Abs(n.Y - midY) < 260))
+            {
+                midY += VerticalNodeSpacing;
+            }
+
+            bool prevSync = _isSyncing;
+            _isSyncing = true;
+            try
+            {
+                var autoRepeater = new NodeViewModel(repId, $"Повторитель {repIndex}", AudioNodeType.Mixer, midX, midY)
+                {
+                    BufferFrameSize = _masterBufferFrameSize,
+                    SampleRate = outPin.OwnerNode.SampleRate,
+                    BitDepth = Math.Max(outPin.OwnerNode.BitDepth, inPin.OwnerNode.BitDepth),
+                    Channels = Math.Max(outPin.OwnerNode.Channels, inPin.OwnerNode.Channels),
+                    QualityMode = QualityMode.AutoBestSource,
+                    EnableLimiter = true,
+                    Volume = 1.0f
+                };
+
+                AddNodeInternal(autoRepeater);
+
+                string id1 = $"link-{outPin.OwnerNode.Id}-{autoRepeater.Id}";
+                var conn1 = new ConnectionViewModel(id1, outPin, autoRepeater.InputPins[0])
+                {
+                    OnChanged = OnGraphModified
+                };
+                Connections.Add(conn1);
+
+                string id2 = $"link-{autoRepeater.Id}-{inPin.OwnerNode.Id}";
+                var conn2 = new ConnectionViewModel(id2, autoRepeater.OutputPins[0], inPin)
+                {
+                    OnChanged = OnGraphModified
+                };
+                Connections.Add(conn2);
+            }
+            finally
+            {
+                _isSyncing = prevSync;
+            }
+
+            ResolveAutoQualityModes();
+            OnPropertyChanged(nameof(ActiveRoutesCount));
+            OnGraphModified();
+            StatusMessage = $"Автоматически создан узел-повторитель для связи '{outPin.OwnerNode.Name}' -> '{inPin.OwnerNode.Name}'.";
+            return true;
+        }
+
+        // Standard connection (e.g. Input -> Repeater, Repeater -> Output, Repeater -> Repeater)
+        if (Connections.Any(c => c.SourcePin.OwnerNode == outPin.OwnerNode && c.TargetPin.OwnerNode == inPin.OwnerNode))
             return false;
 
         string id = $"link-{outPin.OwnerNode.Id}-{inPin.OwnerNode.Id}";
@@ -1165,6 +1365,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         };
 
         Connections.Add(connection);
+        ResolveAutoQualityModes();
         OnPropertyChanged(nameof(ActiveRoutesCount));
         OnGraphModified();
         return true;
@@ -1214,12 +1415,15 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private void OnGraphModified()
     {
         if (_isSyncing || _isInteractiveDragging) return;
+        ResolveAutoQualityModes();
         SyncGraphToDslAndTable();
         ApplyGraphToEngine();
     }
 
     public AudioRoutingGraphModel BuildCoreGraphModel()
     {
+        ResolveAutoQualityModes();
+
         var graph = new AudioRoutingGraphModel();
 
         foreach (var n in Nodes)
@@ -1409,6 +1613,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
+            ResolveAutoQualityModes();
             UpdateDefaultRouteSelections();
             OnPropertyChanged(nameof(ActiveRoutesCount));
             StatusMessage = "Карта маршрутизации успешно обновлена из строки DSL.";
@@ -1665,6 +1870,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 }
             }
 
+            ResolveAutoQualityModes();
             UpdateDefaultRouteSelections();
             OnPropertyChanged(nameof(ActiveRoutesCount));
         }

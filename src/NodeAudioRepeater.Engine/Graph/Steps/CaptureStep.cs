@@ -4,37 +4,63 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Pulls audio frames from an InputDeviceNode's SPSC ring buffer into an intermediate scratch buffer slot.
-/// Features active Overrun & Underrun (XRun) protection:
-/// 1. Overrun / Latency-Backlog Guard: If the ring buffer accumulates excessive lag, discards stale frames
-///    and applies a smooth 32-frame crossfade to prevent clicks and keep latency low.
-/// 2. Underrun Packet-Loss Concealment (PLC): Smoothly decays the last valid sample per channel to zero
-///    on underrun and ramps back in when samples resume, eliminating hard discontinuity clicks.
+/// Supports rate-proportional frame consumption (when nodeSampleRate != masterSampleRate) and active XRun protection.
 /// </summary>
 public sealed class CaptureStep : IGraphExecutionStep
 {
     private readonly LockFreeSpscRingBuffer<float> _ringBuffer;
     private readonly int _outputSlot;
     private readonly int _channels;
+    private readonly int _nodeSampleRate;
+    private readonly int _masterSampleRate;
     private readonly float[] _lastSamples;
     private readonly float[] _crossfadeTail;
+    private double _frameRemainder;
     private bool _wasInUnderrun;
 
     public string StepName { get; }
     public bool EnableXrunProtection { get; set; } = true;
 
-    public CaptureStep(string nodeName, LockFreeSpscRingBuffer<float> ringBuffer, int outputSlot, int channels)
+    public CaptureStep(
+        string nodeName,
+        LockFreeSpscRingBuffer<float> ringBuffer,
+        int outputSlot,
+        int channels,
+        int nodeSampleRate = 48000,
+        int masterSampleRate = 48000)
     {
         StepName = $"Capture:{nodeName}";
         _ringBuffer = ringBuffer ?? throw new ArgumentNullException(nameof(ringBuffer));
         _outputSlot = outputSlot;
         _channels = Math.Max(1, channels);
+        _nodeSampleRate = nodeSampleRate > 0 ? nodeSampleRate : 48000;
+        _masterSampleRate = masterSampleRate > 0 ? masterSampleRate : 48000;
         _lastSamples = new float[_channels];
         _crossfadeTail = new float[32 * _channels];
     }
 
     public void Execute(GraphExecutionContext context)
     {
-        int frameCount = context.FrameCount;
+        int frameCount;
+        if (_nodeSampleRate == _masterSampleRate)
+        {
+            frameCount = context.FrameCount;
+        }
+        else
+        {
+            double exactFrames = context.FrameCount * ((double)_nodeSampleRate / _masterSampleRate) + _frameRemainder;
+            frameCount = Math.Max(1, (int)Math.Round(exactFrames));
+            _frameRemainder = exactFrames - frameCount;
+        }
+
+        int maxAllowedFrames = context.Pool.SlotCapacityFloats / _channels;
+        if (frameCount > maxAllowedFrames)
+        {
+            frameCount = maxAllowedFrames;
+        }
+
+        context.SetSlotFrames(_outputSlot, frameCount);
+
         int requiredFloats = frameCount * _channels;
         Span<float> dest = context.Pool.GetSlot(_outputSlot, requiredFloats);
 
@@ -44,7 +70,6 @@ public sealed class CaptureStep : IGraphExecutionStep
         if (EnableXrunProtection)
         {
             int availableFloats = _ringBuffer.Count;
-            // Allow up to 6x the current block size (or at least 2048 frames) before trimming stale backlog
             int maxSafeBacklogFloats = Math.Max(requiredFloats * 6, 2048 * _channels);
             if (availableFloats > maxSafeBacklogFloats && availableFloats > (_ringBuffer.Capacity * 3) / 4)
             {
@@ -56,7 +81,6 @@ public sealed class CaptureStep : IGraphExecutionStep
                 int excessFloats = _ringBuffer.Count - targetKeepFloats;
                 if (excessFloats > _channels)
                 {
-                    // Align discard to frame boundary
                     int alignedDiscard = (excessFloats / _channels) * _channels;
                     _ringBuffer.DiscardOldest(alignedDiscard);
                     performedBacklogTrim = tailRead == crossfadeFloats;
@@ -67,7 +91,6 @@ public sealed class CaptureStep : IGraphExecutionStep
         int readFloats = _ringBuffer.Read(dest);
         int readFrames = readFloats / _channels;
 
-        // If we trimmed excess backlog, crossfade the pre-trim tail with the new head for glitch-free continuity
         if (performedBacklogTrim && readFrames >= crossfadeFrames)
         {
             for (int f = 0; f < crossfadeFrames; f++)
@@ -81,7 +104,6 @@ public sealed class CaptureStep : IGraphExecutionStep
             }
         }
 
-        // Smooth fade-in recovery if we were previously in an underrun state and samples just arrived
         if (EnableXrunProtection && _wasInUnderrun && readFrames > 0)
         {
             int rampFrames = Math.Min(32, readFrames);
@@ -97,7 +119,6 @@ public sealed class CaptureStep : IGraphExecutionStep
             _wasInUnderrun = false;
         }
 
-        // Update last valid sample history from the last read frame
         if (readFrames > 0)
         {
             int lastFrameOffset = (readFrames - 1) * _channels;
@@ -107,7 +128,6 @@ public sealed class CaptureStep : IGraphExecutionStep
             }
         }
 
-        // Underrun handling: conceal missing tail frames with smooth exponential decay to zero
         if (readFloats < requiredFloats)
         {
             _wasInUnderrun = true;

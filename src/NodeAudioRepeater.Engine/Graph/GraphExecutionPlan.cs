@@ -64,6 +64,7 @@ public sealed class GraphExecutionPlan : IDisposable
 
         _context.FrameCount = frameCount;
         _context.DeltaTimeSeconds = deltaSeconds;
+        _context.ResetSlotFrames();
 
         for (int i = 0; i < _steps.Length; i++)
         {
@@ -73,9 +74,6 @@ public sealed class GraphExecutionPlan : IDisposable
         _context.SampleTimeFrames += frameCount;
     }
 
-    /// <summary>
-    /// Adjusts volume on an active controller in real time without recompiling the plan.
-    /// </summary>
     public bool TrySetVolume(string entityId, float volume)
     {
         if (_volumeControllers.TryGetValue(entityId, out var controller))
@@ -86,9 +84,6 @@ public sealed class GraphExecutionPlan : IDisposable
         return false;
     }
 
-    /// <summary>
-    /// Adjusts mute state on an active controller in real time without recompiling the plan.
-    /// </summary>
     public bool TrySetMute(string entityId, bool muted)
     {
         if (_volumeControllers.TryGetValue(entityId, out var controller))

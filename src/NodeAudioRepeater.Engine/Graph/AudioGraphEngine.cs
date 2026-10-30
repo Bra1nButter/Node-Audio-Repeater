@@ -12,7 +12,8 @@ namespace NodeAudioRepeater.Engine.Graph;
 /// <summary>
 /// Orchestrates capture devices, execution plan processing, and render devices.
 /// Bridges physical/virtual WASAPI streaming endpoints with lock-free RCU execution plans.
-/// Features chunked quantum execution and active overrun/underrun protection for 64/128-sample low-latency buffers.
+/// Only activates hardware streams for connected nodes when routes exist and selects an active
+/// connected render endpoint as master clock.
 /// </summary>
 public sealed class AudioGraphEngine : IDisposable
 {
@@ -64,10 +65,6 @@ public sealed class AudioGraphEngine : IDisposable
     public float GetNodePeakLevel(string nodeId) =>
         _coordinator.ActivePlan?.GetNodePeakLevel(nodeId) ?? 0f;
 
-    /// <summary>
-    /// Loads and compiles a new routing graph, dynamically swapping the active execution plan.
-    /// Thread-safe and glitch-free during playback.
-    /// </summary>
     public void SetGraph(AudioRoutingGraphModel graph, int bufferFrameSize = 128)
     {
         ArgumentNullException.ThrowIfNull(graph);
@@ -87,9 +84,6 @@ public sealed class AudioGraphEngine : IDisposable
         }
     }
 
-    /// <summary>
-    /// Starts real-time audio routing.
-    /// </summary>
     public void Start()
     {
         lock (_lock)
@@ -111,9 +105,6 @@ public sealed class AudioGraphEngine : IDisposable
         }
     }
 
-    /// <summary>
-    /// Stops real-time audio routing.
-    /// </summary>
     public void Stop()
     {
         lock (_lock)
@@ -128,28 +119,18 @@ public sealed class AudioGraphEngine : IDisposable
         }
     }
 
-    /// <summary>
-    /// Adjusts volume on an active node or link in real time.
-    /// </summary>
     public void SetVolume(string entityId, float volume)
     {
         _coordinator.ActivePlan?.TrySetVolume(entityId, volume);
         _graph?.SetVolume(entityId, volume);
     }
 
-    /// <summary>
-    /// Adjusts mute state on an active node or link in real time.
-    /// </summary>
     public void SetMute(string entityId, bool muted)
     {
         _coordinator.ActivePlan?.TrySetMute(entityId, muted);
         _graph?.SetMute(entityId, muted);
     }
 
-    /// <summary>
-    /// Manually triggers processing of an audio block (used in master-clock or test scenarios).
-    /// Automatically chunks blocks larger than MaxFramesPerBuffer to prevent scratch buffer overflow.
-    /// </summary>
     public void ProcessAudioBlock(int frameCount, float deltaSeconds = 0.001f)
     {
         var plan = _coordinator.ActivePlan;
@@ -163,11 +144,6 @@ public sealed class AudioGraphEngine : IDisposable
         }
     }
 
-    /// <summary>
-    /// Callback attached to capture endpoints. Writes input frames into the capture ring buffer.
-    /// Includes overrun protection when the buffer approaches saturation or when no render clock is active.
-    /// Zero GC allocations.
-    /// </summary>
     public void HandleCaptureCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount)
     {
         var plan = _coordinator.ActivePlan;
@@ -176,9 +152,6 @@ public sealed class AudioGraphEngine : IDisposable
         var ringBuffer = plan.GetCaptureBuffer(nodeId);
         if (ringBuffer == null) return;
 
-        // Overrun protection: if capture buffer does not have enough free space for incoming block
-        // (e.g., render device hasn't started pulling yet or clock skew accumulated), discard oldest frames
-        // so the capture write succeeds cleanly without incrementing OverrunCount or dropping new audio.
         if (_enableXrunProtection)
         {
             int freeFloats = ringBuffer.Capacity - ringBuffer.Count;
@@ -189,7 +162,6 @@ public sealed class AudioGraphEngine : IDisposable
                 ringBuffer.DiscardOldest(alignedDrain);
             }
 
-            // If no master render clock node exists in the graph, execute the plan on capture clock so meters and mixers work
             if (_masterClockNodeId == null)
             {
                 ringBuffer.Write(buffer);
@@ -201,11 +173,6 @@ public sealed class AudioGraphEngine : IDisposable
         ringBuffer.Write(buffer);
     }
 
-    /// <summary>
-    /// Callback attached to render endpoints. Pulls frames from the render ring buffer.
-    /// Executes graph in safe quantum chunks to support 64/128-frame configurations under any hardware period.
-    /// Zero GC allocations.
-    /// </summary>
     public void HandleRenderCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount)
     {
         var plan = _coordinator.ActivePlan;
@@ -215,16 +182,18 @@ public sealed class AudioGraphEngine : IDisposable
             return;
         }
 
-        if (_masterClockNodeId == null)
+        string? currentMaster = _masterClockNodeId;
+        if (currentMaster == null ||
+            (_activeClients.TryGetValue(currentMaster, out var masterClient) && !masterClient.IsRunning))
         {
-            Interlocked.CompareExchange(ref _masterClockNodeId, nodeId, null);
+            _masterClockNodeId = nodeId;
+            currentMaster = nodeId;
         }
 
         var ringBuffer = plan.GetRenderBuffer(nodeId);
 
-        if (string.Equals(nodeId, _masterClockNodeId, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(nodeId, currentMaster, StringComparison.OrdinalIgnoreCase))
         {
-            // Execute enough quantum blocks to satisfy the requested frameCount
             int maxQuantum = Math.Min(_bufferFrameSize > 0 ? _bufferFrameSize : 128, plan.MaxFramesPerBuffer);
             if (maxQuantum <= 0) maxQuantum = 128;
 
@@ -234,7 +203,6 @@ public sealed class AudioGraphEngine : IDisposable
 
             if (ringBuffer != null)
             {
-                // If ringBuffer doesn't yet have enough samples for this render callback, run quantum blocks
                 while (ringBuffer.Count < neededFloats && safetyIterations < maxIterations)
                 {
                     int deficitFrames = (neededFloats - ringBuffer.Count + channelCount - 1) / Math.Max(1, channelCount);
@@ -267,7 +235,6 @@ public sealed class AudioGraphEngine : IDisposable
             {
                 if (_enableXrunProtection)
                 {
-                    // Smooth exponential fade-out on underrun tail to prevent audible clicks
                     int startFrame = read / Math.Max(1, channelCount);
                     for (int f = startFrame; f < frameCount; f++)
                     {
@@ -295,9 +262,6 @@ public sealed class AudioGraphEngine : IDisposable
         }
     }
 
-    /// <summary>
-    /// Synchronizes running WASAPI stream clients with the active graph nodes.
-    /// </summary>
     public void SynchronizeStreamClients()
     {
         lock (_lock)
@@ -310,16 +274,25 @@ public sealed class AudioGraphEngine : IDisposable
     {
         if (_clientFactory == null || _graph == null) return;
 
-        var requiredCaptureNodes = _graph.Nodes.OfType<InputDeviceNode>().ToList();
-        var requiredRenderNodes = _graph.Nodes.OfType<OutputDeviceNode>().ToList();
+        bool hasLinks = _graph.Links.Count > 0;
 
-        _masterClockNodeId = requiredRenderNodes.FirstOrDefault()?.Id;
+        // When routes exist in the graph, only activate hardware streams for nodes that actually have connections!
+        // This ensures that populating all system I/O nodes does not open unused devices or bind master clock to an unconnected output.
+        var requiredCaptureNodes = _graph.Nodes
+            .OfType<InputDeviceNode>()
+            .Where(n => !hasLinks || _graph.GetOutgoingLinks(n.Id).Any())
+            .ToList();
+
+        var requiredRenderNodes = _graph.Nodes
+            .OfType<OutputDeviceNode>()
+            .Where(n => !hasLinks || _graph.GetIncomingLinks(n.Id).Any())
+            .ToList();
 
         var requiredIds = new HashSet<string>(
             requiredCaptureNodes.Select(n => n.Id).Concat(requiredRenderNodes.Select(n => n.Id)),
             StringComparer.OrdinalIgnoreCase);
 
-        // Stop and remove obsolete clients for deleted nodes
+        // Stop and remove obsolete or disconnected clients
         foreach (var (id, client) in _activeClients.ToList())
         {
             if (!requiredIds.Contains(id))
@@ -333,68 +306,91 @@ public sealed class AudioGraphEngine : IDisposable
         // Synchronize capture clients
         foreach (var node in requiredCaptureNodes)
         {
-            if (_activeClients.TryGetValue(node.Id, out var existingClient))
+            try
             {
-                bool deviceChanged = !string.Equals(existingClient.Device.Id, node.DeviceId, StringComparison.OrdinalIgnoreCase);
-                bool formatChanged = !Equals(existingClient.Device.DefaultFormat, node.DeviceFormat) ||
-                                     !Equals(existingClient.Config.TargetFormat, node.DeviceFormat) ||
-                                     existingClient.Config.BufferFrameSize != node.StreamConfig.BufferFrameSize ||
-                                     existingClient.Config.ExclusiveMode != node.StreamConfig.ExclusiveMode;
-
-                if (deviceChanged || formatChanged)
+                if (_activeClients.TryGetValue(node.Id, out var existingClient))
                 {
-                    try { existingClient.Stop(); } catch { }
-                    try { existingClient.Dispose(); } catch { }
-                    _activeClients.TryRemove(node.Id, out _);
+                    bool deviceChanged = !string.Equals(existingClient.Device.Id, node.DeviceId, StringComparison.OrdinalIgnoreCase);
+                    bool formatChanged = !Equals(existingClient.Device.DefaultFormat, node.DeviceFormat) ||
+                                         !Equals(existingClient.Config.TargetFormat, node.DeviceFormat) ||
+                                         existingClient.Config.BufferFrameSize != node.StreamConfig.BufferFrameSize ||
+                                         existingClient.Config.ExclusiveMode != node.StreamConfig.ExclusiveMode;
+
+                    if (deviceChanged || formatChanged)
+                    {
+                        try { existingClient.Stop(); } catch { }
+                        try { existingClient.Dispose(); } catch { }
+                        _activeClients.TryRemove(node.Id, out _);
+                    }
+                }
+
+                if (!_activeClients.TryGetValue(node.Id, out var client))
+                {
+                    var devInfo = new AudioDeviceInfo(node.DeviceId, node.Name, node.AdapterName, true, node.DeviceFormat, node.StreamConfig.ExclusiveMode);
+                    client = _clientFactory(devInfo, node.StreamConfig);
+                    _activeClients[node.Id] = client;
+                }
+
+                if (_isRunning && !client.IsRunning)
+                {
+                    string nodeId = node.Id;
+                    client.Start((buf, frames, ch) => HandleCaptureCallback(nodeId, buf, frames, ch));
                 }
             }
-
-            if (!_activeClients.TryGetValue(node.Id, out var client))
+            catch
             {
-                var devInfo = new AudioDeviceInfo(node.DeviceId, node.Name, node.AdapterName, true, node.DeviceFormat, node.StreamConfig.ExclusiveMode);
-                client = _clientFactory(devInfo, node.StreamConfig);
-                _activeClients[node.Id] = client;
-            }
-
-            if (_isRunning && !client.IsRunning)
-            {
-                string nodeId = node.Id;
-                client.Start((buf, frames, ch) => HandleCaptureCallback(nodeId, buf, frames, ch));
+                // Isolate per-device hardware errors so other routes continue functioning
             }
         }
+
+        string? selectedMasterClockId = null;
 
         // Synchronize render clients
         foreach (var node in requiredRenderNodes)
         {
-            if (_activeClients.TryGetValue(node.Id, out var existingClient))
+            try
             {
-                bool deviceChanged = !string.Equals(existingClient.Device.Id, node.DeviceId, StringComparison.OrdinalIgnoreCase);
-                bool formatChanged = !Equals(existingClient.Device.DefaultFormat, node.DeviceFormat) ||
-                                     !Equals(existingClient.Config.TargetFormat, node.DeviceFormat) ||
-                                     existingClient.Config.BufferFrameSize != node.StreamConfig.BufferFrameSize ||
-                                     existingClient.Config.ExclusiveMode != node.StreamConfig.ExclusiveMode;
-
-                if (deviceChanged || formatChanged)
+                if (_activeClients.TryGetValue(node.Id, out var existingClient))
                 {
-                    try { existingClient.Stop(); } catch { }
-                    try { existingClient.Dispose(); } catch { }
-                    _activeClients.TryRemove(node.Id, out _);
+                    bool deviceChanged = !string.Equals(existingClient.Device.Id, node.DeviceId, StringComparison.OrdinalIgnoreCase);
+                    bool formatChanged = !Equals(existingClient.Device.DefaultFormat, node.DeviceFormat) ||
+                                         !Equals(existingClient.Config.TargetFormat, node.DeviceFormat) ||
+                                         existingClient.Config.BufferFrameSize != node.StreamConfig.BufferFrameSize ||
+                                         existingClient.Config.ExclusiveMode != node.StreamConfig.ExclusiveMode;
+
+                    if (deviceChanged || formatChanged)
+                    {
+                        try { existingClient.Stop(); } catch { }
+                        try { existingClient.Dispose(); } catch { }
+                        _activeClients.TryRemove(node.Id, out _);
+                    }
+                }
+
+                if (!_activeClients.TryGetValue(node.Id, out var client))
+                {
+                    var devInfo = new AudioDeviceInfo(node.DeviceId, node.Name, node.AdapterName, false, node.DeviceFormat, node.StreamConfig.ExclusiveMode);
+                    client = _clientFactory(devInfo, node.StreamConfig);
+                    _activeClients[node.Id] = client;
+                }
+
+                if (_isRunning && !client.IsRunning)
+                {
+                    string nodeId = node.Id;
+                    client.Start((buf, frames, ch) => HandleRenderCallback(nodeId, buf, frames, ch));
+                }
+
+                if (selectedMasterClockId == null && client.IsRunning)
+                {
+                    selectedMasterClockId = node.Id;
                 }
             }
-
-            if (!_activeClients.TryGetValue(node.Id, out var client))
+            catch
             {
-                var devInfo = new AudioDeviceInfo(node.DeviceId, node.Name, node.AdapterName, false, node.DeviceFormat, node.StreamConfig.ExclusiveMode);
-                client = _clientFactory(devInfo, node.StreamConfig);
-                _activeClients[node.Id] = client;
-            }
-
-            if (_isRunning && !client.IsRunning)
-            {
-                string nodeId = node.Id;
-                client.Start((buf, frames, ch) => HandleRenderCallback(nodeId, buf, frames, ch));
+                // Isolate per-device hardware errors
             }
         }
+
+        _masterClockNodeId = selectedMasterClockId ?? requiredRenderNodes.FirstOrDefault()?.Id;
     }
 
     public void Dispose()

@@ -5,7 +5,7 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Applies anti-click volume gain smoothing [0.0, 2.0] and soft-knee peak limiting in-place.
-/// Also tracks instantaneous post-fader peak amplitude with zero heap allocations.
+/// Respects the slot's active frame count and tracks instantaneous post-fader peak amplitude.
 /// </summary>
 public sealed class VolumeStep : IGraphExecutionStep
 {
@@ -30,17 +30,21 @@ public sealed class VolumeStep : IGraphExecutionStep
         _volumeController = volumeController ?? throw new ArgumentNullException(nameof(volumeController));
         _peakLimiter = peakLimiter;
         _slot = slot;
-        _channels = channels;
+        _channels = Math.Max(1, channels);
     }
 
     public void Execute(GraphExecutionContext context)
     {
-        int totalSamples = context.FrameCount * _channels;
+        int frames = context.GetSlotFrames(_slot);
+        int maxFrames = context.Pool.SlotCapacityFloats / _channels;
+        if (frames > maxFrames) frames = maxFrames;
+
+        int totalSamples = frames * _channels;
         Span<float> buffer = context.Pool.GetSlot(_slot, totalSamples);
 
-        _volumeController.Process(buffer, context.FrameCount, _channels);
+        _volumeController.Process(buffer, frames, _channels);
 
-        _peakLimiter?.Process(buffer, context.FrameCount, _channels);
+        _peakLimiter?.Process(buffer, frames, _channels);
 
         float peak = 0f;
         int step = totalSamples > 64 ? totalSamples / 32 : 1;
