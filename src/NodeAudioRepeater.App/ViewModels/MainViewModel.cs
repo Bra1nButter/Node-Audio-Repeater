@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -57,6 +57,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     private bool _isSyncing;
     private bool _isInteractiveDragging;
     private bool _disposed;
+    private bool _isAllSystemDevicesShown;
 
     // Canvas & Minimap state
     private double _canvasScale = DefaultZoom;
@@ -102,6 +103,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         get => _autoCreateRepeaterOnDirectConnect;
         set => SetProperty(ref _autoCreateRepeaterOnDirectConnect, value);
     }
+
+    public bool IsAllSystemDevicesShown
+    {
+        get => _isAllSystemDevicesShown;
+        set
+        {
+            if (_isAllSystemDevicesShown != value)
+            {
+                if (value)
+                    ShowAllSystemDevices();
+                else
+                    HideUnconnectedSystemDevices();
+            }
+        }
+    }
+
+    public string PopulateSystemDevicesButtonText =>
+        _isAllSystemDevicesShown ? "🔌 Все входы/выходы: ВКЛ" : "🔌 Все входы/выходы";
 
     public AppViewMode CurrentViewMode
     {
@@ -557,7 +576,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ZoomInCommand = new RelayCommand(ZoomIn);
         ZoomOutCommand = new RelayCommand(ZoomOut);
         ResetZoomCommand = new RelayCommand(ResetZoom);
-        PopulateAllSystemDevicesCommand = new RelayCommand(PopulateAllSystemDevices);
+        PopulateAllSystemDevicesCommand = new RelayCommand(ToggleAllSystemDevices);
         AutoLayoutCommand = new RelayCommand(AutoLayoutNodes);
         AddRouteFromTableCommand = new RelayCommand(AddRouteFromTable);
         OpenSettingsCommand = new RelayCommand(() => IsSettingsOpen = true);
@@ -703,10 +722,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>
-    /// Automatically evaluates and updates SampleRate, BitDepth, and Channels on nodes configured
-    /// with QualityMode.AutoBestSource or QualityMode.AutoWorstSource using QualityModeResolver.
-    /// </summary>
     public void ResolveAutoQualityModes()
     {
         bool wasSyncing = _isSyncing;
@@ -787,12 +802,29 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>
-    /// Discovers and displays all active capture and render devices in the system on the graph and table.
-    /// Ensures non-overlapping layout and full repeater compatibility.
-    /// </summary>
-    public void PopulateAllSystemDevices()
+    public void ToggleAllSystemDevices()
     {
+        if (_isAllSystemDevicesShown)
+        {
+            HideUnconnectedSystemDevices();
+        }
+        else
+        {
+            ShowAllSystemDevices();
+        }
+    }
+
+    public void PopulateAllSystemDevices() => ToggleAllSystemDevices();
+
+    public void ShowAllSystemDevices()
+    {
+        if (!_isAllSystemDevicesShown)
+        {
+            _isAllSystemDevicesShown = true;
+            OnPropertyChanged(nameof(IsAllSystemDevicesShown));
+            OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
+        }
+
         RefreshDevices();
 
         _isSyncing = true;
@@ -900,6 +932,44 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         StatusMessage = $"Отображены все аудиоустройства системы: входов {Nodes.Count(n => n.IsInputDevice)} (+{addedInputs}), выходов {Nodes.Count(n => n.IsOutputDevice)} (+{addedOutputs}).";
     }
 
+    public void HideUnconnectedSystemDevices()
+    {
+        if (_isAllSystemDevicesShown)
+        {
+            _isAllSystemDevicesShown = false;
+            OnPropertyChanged(nameof(IsAllSystemDevicesShown));
+            OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
+        }
+
+        _isSyncing = true;
+        int removedCount = 0;
+        try
+        {
+            var unconnectedNodes = Nodes
+                .Where(n => !Connections.Any(c => c.SourcePin.OwnerNode == n || c.TargetPin.OwnerNode == n))
+                .ToList();
+
+            foreach (var node in unconnectedNodes)
+            {
+                Nodes.Remove(node);
+                removedCount++;
+            }
+
+            AutoLayoutNodesCore();
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        ResolveAutoQualityModes();
+        UpdateDefaultRouteSelections();
+        OnPropertyChanged(nameof(ActiveRoutesCount));
+        SyncGraphToDslAndTable();
+        ApplyGraphToEngine();
+        StatusMessage = $"Скрыты неиспользуемые устройства ({removedCount}). Активные узлы со связями сохранены.";
+    }
+
     public void AutoLayoutNodes()
     {
         _isSyncing = true;
@@ -922,24 +992,136 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var mixers = Nodes.Where(n => n.IsMixerNode).ToList();
         var outputs = Nodes.Where(n => n.IsOutputDevice).ToList();
 
+        // 1. Фиксируем базовые координаты входов и выходов
         for (int i = 0; i < inputs.Count; i++)
         {
             inputs[i].X = InputColumnX;
-            inputs[i].Y = 50 + (i * VerticalNodeSpacing);
-        }
-
-        for (int i = 0; i < mixers.Count; i++)
-        {
-            mixers[i].X = MixerColumnX;
-            mixers[i].Y = 50 + (i * VerticalNodeSpacing);
+            inputs[i].Y = 50.0 + (i * VerticalNodeSpacing);
         }
 
         for (int i = 0; i < outputs.Count; i++)
         {
             outputs[i].X = OutputColumnX;
-            outputs[i].Y = 50 + (i * VerticalNodeSpacing);
+            outputs[i].Y = 50.0 + (i * VerticalNodeSpacing);
         }
 
+        var connectedMixers = mixers
+            .Where(m => Connections.Any(c => c.SourcePin.OwnerNode == m || c.TargetPin.OwnerNode == m))
+            .ToList();
+
+        var unconnectedMixers = mixers
+            .Where(m => !Connections.Any(c => c.SourcePin.OwnerNode == m || c.TargetPin.OwnerNode == m))
+            .ToList();
+
+        // 2. Итеративный расчет идеального центра масс для связанных повторителей
+        for (int pass = 0; pass < 3; pass++)
+        {
+            foreach (var mixer in connectedMixers)
+            {
+                var incomingNodes = Connections
+                    .Where(c => c.TargetPin.OwnerNode == mixer)
+                    .Select(c => c.SourcePin.OwnerNode)
+                    .Distinct()
+                    .ToList();
+
+                var outgoingNodes = Connections
+                    .Where(c => c.SourcePin.OwnerNode == mixer)
+                    .Select(c => c.TargetPin.OwnerNode)
+                    .Distinct()
+                    .ToList();
+
+                double targetX;
+                double targetY;
+
+                if (incomingNodes.Count > 0 && outgoingNodes.Count > 0)
+                {
+                    targetX = (incomingNodes.Average(n => n.X) + outgoingNodes.Average(n => n.X)) * 0.5;
+                    targetY = (incomingNodes.Average(n => n.Y) + outgoingNodes.Average(n => n.Y)) * 0.5;
+                }
+                else if (incomingNodes.Count > 0)
+                {
+                    targetX = MixerColumnX;
+                    targetY = incomingNodes.Average(n => n.Y);
+                }
+                else if (outgoingNodes.Count > 0)
+                {
+                    targetX = MixerColumnX;
+                    targetY = outgoingNodes.Average(n => n.Y);
+                }
+                else
+                {
+                    targetX = MixerColumnX;
+                    targetY = 50.0;
+                }
+
+                mixer.X = Math.Clamp(targetX, InputColumnX + 220.0, OutputColumnX - 220.0);
+                mixer.Y = Math.Max(50.0, targetY);
+            }
+        }
+
+        // 3. Устранение коллизий (отталкивание перекрывающихся связанных повторителей с сохранением центра)
+        for (int iter = 0; iter < 25; iter++)
+        {
+            bool hadOverlap = false;
+            for (int i = 0; i < connectedMixers.Count; i++)
+            {
+                var a = connectedMixers[i];
+                for (int j = i + 1; j < connectedMixers.Count; j++)
+                {
+                    var b = connectedMixers[j];
+                    if (Math.Abs(a.X - b.X) < 260.0)
+                    {
+                        double dist = b.Y - a.Y;
+                        if (Math.Abs(dist) < VerticalNodeSpacing)
+                        {
+                            hadOverlap = true;
+                            double overlap = VerticalNodeSpacing - Math.Abs(dist);
+                            double shift = (overlap * 0.5) + 0.5;
+
+                            if (dist >= 0)
+                            {
+                                a.Y -= shift;
+                                b.Y += shift;
+                            }
+                            else
+                            {
+                                a.Y += shift;
+                                b.Y -= shift;
+                            }
+
+                            if (a.Y < 50.0) a.Y = 50.0;
+                            if (b.Y < 50.0) b.Y = 50.0;
+                        }
+                    }
+                }
+            }
+            if (!hadOverlap) break;
+        }
+
+        double minY = connectedMixers.Select(m => m.Y).DefaultIfEmpty(50.0).Min();
+        if (minY < 50.0)
+        {
+            double shiftDown = 50.0 - minY;
+            foreach (var m in connectedMixers)
+            {
+                m.Y += shiftDown;
+            }
+        }
+
+        // 4. Несвязанные повторители аккуратно заполняют свободные слоты колонки MixerColumnX
+        double currentSlotY = 50.0;
+        foreach (var unconnected in unconnectedMixers)
+        {
+            unconnected.X = MixerColumnX;
+            while (connectedMixers.Any(m => Math.Abs(m.X - MixerColumnX) < 260.0 && Math.Abs(m.Y - currentSlotY) < VerticalNodeSpacing))
+            {
+                currentSlotY += VerticalNodeSpacing;
+            }
+            unconnected.Y = currentSlotY;
+            currentSlotY += VerticalNodeSpacing;
+        }
+
+        // 5. Синхронизируем координаты проводов
         foreach (var conn in Connections)
         {
             conn.UpdatePositions();
@@ -1265,10 +1447,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Nodes.Add(node);
     }
 
-    /// <summary>
-    /// Connects two pins. If the user connects an InputDevice node directly to an OutputDevice node,
-    /// automatically creates and inserts a Repeater (Mixer) node between them: Input -> Repeater -> Output.
-    /// </summary>
     public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin)
     {
         if (sourcePin == null || targetPin == null) return false;
@@ -1279,12 +1457,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         if (outPin.OwnerNode == inPin.OwnerNode) return false;
 
-        // Automatic Repeater creation when connecting InputDevice directly to OutputDevice (#3)
         if (_autoCreateRepeaterOnDirectConnect &&
             outPin.OwnerNode.IsInputDevice &&
             inPin.OwnerNode.IsOutputDevice)
         {
-            // Check if a repeater already bridges these exact two nodes
             var existingBridge = Nodes.FirstOrDefault(n =>
                 n.IsMixerNode &&
                 Connections.Any(c => c.SourcePin.OwnerNode == outPin.OwnerNode && c.TargetPin.OwnerNode == n) &&
@@ -1305,7 +1481,17 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             double midX = (outPin.OwnerNode.X + inPin.OwnerNode.X) * 0.5;
             double midY = (outPin.OwnerNode.Y + inPin.OwnerNode.Y) * 0.5;
 
-            // Ensure the new repeater does not overlap any existing mixer node
+            // Если на идеальном месте стоит несвязанный повторитель, аккуратно сдвигаем его вниз
+            var blockingUnconnected = Nodes.FirstOrDefault(n =>
+                n.IsMixerNode &&
+                !Connections.Any(c => c.SourcePin.OwnerNode == n || c.TargetPin.OwnerNode == n) &&
+                Math.Abs(n.X - midX) < 220 && Math.Abs(n.Y - midY) < 260);
+
+            if (blockingUnconnected != null)
+            {
+                blockingUnconnected.Y += VerticalNodeSpacing;
+            }
+
             while (Nodes.Any(n => Math.Abs(n.X - midX) < 220 && Math.Abs(n.Y - midY) < 260))
             {
                 midY += VerticalNodeSpacing;
@@ -1354,7 +1540,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             return true;
         }
 
-        // Standard connection (e.g. Input -> Repeater, Repeater -> Output, Repeater -> Repeater)
         if (Connections.Any(c => c.SourcePin.OwnerNode == outPin.OwnerNode && c.TargetPin.OwnerNode == inPin.OwnerNode))
             return false;
 
@@ -1407,6 +1592,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         Nodes.Clear();
         RouteRows.Clear();
         PendingConnectionSource = null;
+        _isAllSystemDevicesShown = false;
+        OnPropertyChanged(nameof(IsAllSystemDevicesShown));
+        OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
         UpdateDefaultRouteSelections();
         OnPropertyChanged(nameof(ActiveRoutesCount));
         OnGraphModified();
