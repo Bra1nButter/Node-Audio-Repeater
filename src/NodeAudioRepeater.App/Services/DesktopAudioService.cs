@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -73,6 +73,22 @@ public sealed class DesktopAudioService : IDisposable
             return [];
         }
     }
+
+    public string? GetNodeError(string nodeId) => _engine.GetNodeError(nodeId);
+
+    public bool HasNodeError(string nodeId) => _engine.HasNodeError(nodeId);
+
+    public void ReportNodeError(string nodeId, string errorMessage) => _engine.ReportNodeError(nodeId, errorMessage);
+
+    public void ClearNodeError(string nodeId) => _engine.ClearNodeError(nodeId);
+
+    public void ClearAllNodeErrors() => _engine.ClearAllNodeErrors();
+
+    public (long Underruns, long Overruns) GetNodeXrunCounts(string nodeId) => _engine.GetNodeXrunCounts(nodeId);
+
+    public void ResetNodeXrunCounters(string nodeId) => _engine.ResetNodeXrunCounters(nodeId);
+
+    public void RestartNode(string nodeId) => _engine.RestartNode(nodeId);
 
     public void ApplyGraph(AudioRoutingGraphModel graph, int bufferFrameSize = 128)
     {

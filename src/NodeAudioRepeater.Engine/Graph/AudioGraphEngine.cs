@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,6 +14,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 /// Bridges physical/virtual WASAPI streaming endpoints with lock-free RCU execution plans.
 /// Only activates hardware streams for connected nodes when routes exist and selects an active
 /// connected render endpoint as master clock.
+/// Provides per-node error monitoring, per-node XRun accounting, and isolated node restarts.
 /// </summary>
 public sealed class AudioGraphEngine : IDisposable
 {
@@ -23,6 +24,7 @@ public sealed class AudioGraphEngine : IDisposable
     private readonly Func<AudioDeviceInfo, AudioStreamConfig, IAudioStreamClient>? _clientFactory;
 
     private readonly ConcurrentDictionary<string, IAudioStreamClient> _activeClients = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _nodeErrors = new(StringComparer.OrdinalIgnoreCase);
 
     private AudioRoutingGraphModel? _graph;
     private int _bufferFrameSize = 128;
@@ -32,6 +34,8 @@ public sealed class AudioGraphEngine : IDisposable
     private float _lastRenderSampleL;
     private float _lastRenderSampleR;
     private bool _disposed;
+
+    public event EventHandler<(string NodeId, string? ErrorMessage)>? NodeErrorChanged;
 
     public bool IsRunning => _isRunning;
     public int BufferFrameSize => _bufferFrameSize;
@@ -65,6 +69,97 @@ public sealed class AudioGraphEngine : IDisposable
     public float GetNodePeakLevel(string nodeId) =>
         _coordinator.ActivePlan?.GetNodePeakLevel(nodeId) ?? 0f;
 
+    public string? GetNodeError(string nodeId) =>
+        _nodeErrors.TryGetValue(nodeId, out var err) ? err : null;
+
+    public bool HasNodeError(string nodeId) =>
+        _nodeErrors.ContainsKey(nodeId);
+
+    public void ReportNodeError(string nodeId, string errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return;
+        string msg = string.IsNullOrWhiteSpace(errorMessage) ? "Ошибка аудиоузла" : errorMessage;
+        _nodeErrors[nodeId] = msg;
+        NodeErrorChanged?.Invoke(this, (nodeId, msg));
+    }
+
+    public void ClearNodeError(string nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return;
+        if (_nodeErrors.TryRemove(nodeId, out _))
+        {
+            NodeErrorChanged?.Invoke(this, (nodeId, null));
+        }
+    }
+
+    public void ClearAllNodeErrors()
+    {
+        foreach (var key in _nodeErrors.Keys.ToList())
+        {
+            ClearNodeError(key);
+        }
+    }
+
+    public (long Underruns, long Overruns) GetNodeXrunCounts(string nodeId)
+    {
+        var plan = _coordinator.ActivePlan;
+        if (plan == null || string.IsNullOrWhiteSpace(nodeId))
+            return (0, 0);
+
+        long underruns = 0;
+        long overruns = 0;
+
+        var capBuf = plan.GetCaptureBuffer(nodeId);
+        if (capBuf != null)
+        {
+            underruns += capBuf.UnderrunCount;
+            overruns += capBuf.OverrunCount;
+        }
+
+        var renBuf = plan.GetRenderBuffer(nodeId);
+        if (renBuf != null)
+        {
+            underruns += renBuf.UnderrunCount;
+            overruns += renBuf.OverrunCount;
+        }
+
+        return (underruns, overruns);
+    }
+
+    public void ResetNodeXrunCounters(string nodeId)
+    {
+        var plan = _coordinator.ActivePlan;
+        if (plan == null || string.IsNullOrWhiteSpace(nodeId)) return;
+        plan.GetCaptureBuffer(nodeId)?.ResetCounters();
+        plan.GetRenderBuffer(nodeId)?.ResetCounters();
+    }
+
+    public void RestartNode(string nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return;
+
+        lock (_lock)
+        {
+            ClearNodeError(nodeId);
+            ResetNodeXrunCounters(nodeId);
+
+            var plan = _coordinator.ActivePlan;
+            plan?.GetCaptureBuffer(nodeId)?.Reset();
+            plan?.GetRenderBuffer(nodeId)?.Reset();
+
+            if (_activeClients.TryRemove(nodeId, out var client))
+            {
+                try { client.Stop(); } catch { }
+                try { client.Dispose(); } catch { }
+            }
+
+            if (_isRunning)
+            {
+                SynchronizeStreamClientsCore();
+            }
+        }
+    }
+
     public void SetGraph(AudioRoutingGraphModel graph, int bufferFrameSize = 128)
     {
         ArgumentNullException.ThrowIfNull(graph);
@@ -94,6 +189,8 @@ public sealed class AudioGraphEngine : IDisposable
             if (_graph == null)
                 throw new InvalidOperationException("Cannot start audio engine without a loaded graph.");
 
+            ClearAllNodeErrors();
+
             if (_coordinator.ActivePlan == null)
             {
                 var plan = _compiler.Compile(_graph, _bufferFrameSize, null);
@@ -116,6 +213,8 @@ public sealed class AudioGraphEngine : IDisposable
             {
                 try { client.Stop(); } catch { }
             }
+
+            ClearAllNodeErrors();
         }
     }
 
@@ -276,8 +375,6 @@ public sealed class AudioGraphEngine : IDisposable
 
         bool hasLinks = _graph.Links.Count > 0;
 
-        // When routes exist in the graph, only activate hardware streams for nodes that actually have connections!
-        // This ensures that populating all system I/O nodes does not open unused devices or bind master clock to an unconnected output.
         var requiredCaptureNodes = _graph.Nodes
             .OfType<InputDeviceNode>()
             .Where(n => !hasLinks || _graph.GetOutgoingLinks(n.Id).Any())
@@ -300,6 +397,7 @@ public sealed class AudioGraphEngine : IDisposable
                 try { client.Stop(); } catch { }
                 try { client.Dispose(); } catch { }
                 _activeClients.TryRemove(id, out _);
+                ClearNodeError(id);
             }
         }
 
@@ -328,6 +426,11 @@ public sealed class AudioGraphEngine : IDisposable
                 {
                     var devInfo = new AudioDeviceInfo(node.DeviceId, node.Name, node.AdapterName, true, node.DeviceFormat, node.StreamConfig.ExclusiveMode);
                     client = _clientFactory(devInfo, node.StreamConfig);
+
+                    string capturedNodeId = node.Id;
+                    client.StreamErrorOccurred += (_, ex) => ReportNodeError(capturedNodeId, ex.Message);
+                    client.DeviceInvalidated += (_, _) => ReportNodeError(capturedNodeId, "Устройство отключено или недоступно.");
+
                     _activeClients[node.Id] = client;
                 }
 
@@ -335,11 +438,12 @@ public sealed class AudioGraphEngine : IDisposable
                 {
                     string nodeId = node.Id;
                     client.Start((buf, frames, ch) => HandleCaptureCallback(nodeId, buf, frames, ch));
+                    ClearNodeError(node.Id);
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Isolate per-device hardware errors so other routes continue functioning
+                ReportNodeError(node.Id, ex.Message);
             }
         }
 
@@ -370,6 +474,11 @@ public sealed class AudioGraphEngine : IDisposable
                 {
                     var devInfo = new AudioDeviceInfo(node.DeviceId, node.Name, node.AdapterName, false, node.DeviceFormat, node.StreamConfig.ExclusiveMode);
                     client = _clientFactory(devInfo, node.StreamConfig);
+
+                    string capturedNodeId = node.Id;
+                    client.StreamErrorOccurred += (_, ex) => ReportNodeError(capturedNodeId, ex.Message);
+                    client.DeviceInvalidated += (_, _) => ReportNodeError(capturedNodeId, "Устройство отключено или недоступно.");
+
                     _activeClients[node.Id] = client;
                 }
 
@@ -377,6 +486,7 @@ public sealed class AudioGraphEngine : IDisposable
                 {
                     string nodeId = node.Id;
                     client.Start((buf, frames, ch) => HandleRenderCallback(nodeId, buf, frames, ch));
+                    ClearNodeError(node.Id);
                 }
 
                 if (selectedMasterClockId == null && client.IsRunning)
@@ -384,9 +494,9 @@ public sealed class AudioGraphEngine : IDisposable
                     selectedMasterClockId = node.Id;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Isolate per-device hardware errors
+                ReportNodeError(node.Id, ex.Message);
             }
         }
 
@@ -405,6 +515,7 @@ public sealed class AudioGraphEngine : IDisposable
             try { client.Dispose(); } catch { }
         }
         _activeClients.Clear();
+        _nodeErrors.Clear();
 
         _coordinator.Dispose();
     }
