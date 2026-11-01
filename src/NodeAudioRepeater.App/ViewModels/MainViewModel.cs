@@ -82,6 +82,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private NodePinViewModel? _pendingConnectionSource;
 
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<RouteRowViewModel> RouteRows { get; } = [];
@@ -591,6 +593,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ResetXrunCountersCommand = new RelayCommand(() =>
         {
             _audioService.ResetXrunCounters();
+            foreach (var n in Nodes)
+            {
+                n.ResetDiagnostics();
+            }
             Underruns = 0;
             Overruns = 0;
             StatusMessage = "Счетчики переполнений и опустошений сброшены.";
@@ -728,7 +734,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _isSyncing = true;
         try
         {
-            // Pass 1: Resolve Repeater / Mixer nodes from their connected Input sources
             foreach (var node in Nodes.Where(n => n.IsMixerNode))
             {
                 if (node.QualityMode == QualityMode.Manual)
@@ -762,7 +767,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
                 node.Channels = resolved.Channels;
             }
 
-            // Pass 2: Resolve Output nodes if they are explicitly set to AutoBestSource or AutoWorstSource
             foreach (var node in Nodes.Where(n => n.IsOutputDevice))
             {
                 if (node.QualityMode == QualityMode.Manual)
@@ -992,7 +996,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         var mixers = Nodes.Where(n => n.IsMixerNode).ToList();
         var outputs = Nodes.Where(n => n.IsOutputDevice).ToList();
 
-        // 1. Фиксируем базовые координаты входов и выходов
         for (int i = 0; i < inputs.Count; i++)
         {
             inputs[i].X = InputColumnX;
@@ -1013,7 +1016,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             .Where(m => !Connections.Any(c => c.SourcePin.OwnerNode == m || c.TargetPin.OwnerNode == m))
             .ToList();
 
-        // 2. Итеративный расчет идеального центра масс для связанных повторителей
         for (int pass = 0; pass < 3; pass++)
         {
             foreach (var mixer in connectedMixers)
@@ -1059,7 +1061,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
         }
 
-        // 3. Устранение коллизий (отталкивание перекрывающихся связанных повторителей с сохранением центра)
         for (int iter = 0; iter < 25; iter++)
         {
             bool hadOverlap = false;
@@ -1108,7 +1109,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
         }
 
-        // 4. Несвязанные повторители аккуратно заполняют свободные слоты колонки MixerColumnX
         double currentSlotY = 50.0;
         foreach (var unconnected in unconnectedMixers)
         {
@@ -1121,7 +1121,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             currentSlotY += VerticalNodeSpacing;
         }
 
-        // 5. Синхронизируем координаты проводов
         foreach (var conn in Connections)
         {
             conn.UpdatePositions();
@@ -1153,6 +1152,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             Volume = source.Volume,
             IsMuted = source.IsMuted
         };
+        copy.ResetDiagnostics();
 
         AddNodeInternal(copy);
         ResolveAutoQualityModes();
@@ -1160,6 +1160,24 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         ApplyGraphToEngine();
         StatusMessage = $"Создана копия узла '{source.Name}'.";
         return copy;
+    }
+
+    public void RestartNode(NodeViewModel node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        node.ResetDiagnostics();
+        _audioService.RestartNode(node.Id);
+
+        string? engineErr = _audioService.GetNodeError(node.Id);
+        if (!string.IsNullOrWhiteSpace(engineErr))
+        {
+            node.SetError(engineErr);
+            StatusMessage = $"Ошибка при перезапуске узла '{node.Name}': {engineErr}";
+        }
+        else
+        {
+            StatusMessage = $"Узел '{node.Name}' успешно перезапущен.";
+        }
     }
 
     public void DisconnectAllNodeLinks(NodeViewModel node)
@@ -1444,6 +1462,7 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         node.OnDuplicateRequested = n => DuplicateNode(n);
         node.OnDisconnectAllRequested = DisconnectAllNodeLinks;
         node.OnDeleteRequested = RemoveNode;
+        node.OnRestartRequested = n => RestartNode(n);
         Nodes.Add(node);
     }
 
@@ -1481,7 +1500,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             double midX = (outPin.OwnerNode.X + inPin.OwnerNode.X) * 0.5;
             double midY = (outPin.OwnerNode.Y + inPin.OwnerNode.Y) * 0.5;
 
-            // Если на идеальном месте стоит несвязанный повторитель, аккуратно сдвигаем его вниз
             var blockingUnconnected = Nodes.FirstOrDefault(n =>
                 n.IsMixerNode &&
                 !Connections.Any(c => c.SourcePin.OwnerNode == n || c.TargetPin.OwnerNode == n) &&
@@ -1846,9 +1864,26 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         try
         {
+            _audioService.ClearAllNodeErrors();
+            _audioService.ResetXrunCounters();
+            foreach (var n in Nodes)
+            {
+                n.ResetDiagnostics();
+            }
+
             ApplyGraphToEngine();
             _audioService.Start();
             IsRunning = true;
+
+            foreach (var n in Nodes)
+            {
+                string? err = _audioService.GetNodeError(n.Id);
+                if (!string.IsNullOrWhiteSpace(err))
+                {
+                    n.SetError(err);
+                }
+            }
+
             StatusMessage = $"Повторитель активен. Буфер: {_masterBufferFrameSize} сэмплов (~{_measuredLatencyMs:0.0} мс).";
         }
         catch (Exception ex)
@@ -1864,6 +1899,12 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         {
             _audioService.Stop();
             IsRunning = false;
+            _audioService.ClearAllNodeErrors();
+            _audioService.ResetXrunCounters();
+            foreach (var n in Nodes)
+            {
+                n.ResetDiagnostics();
+            }
             StatusMessage = "Повторитель остановлен.";
         }
         catch (Exception ex)
@@ -2081,8 +2122,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         return Path.Combine(saveDir, "routing_preset.json");
     }
 
-    private void OnMeterTick(object? sender, EventArgs e)
+    public void UpdateNodeTelemetry(DateTimeOffset? timestampOverride = null)
     {
+        DateTimeOffset now = timestampOverride ?? Clock();
+
         if (!_isRunning)
         {
             foreach (var n in Nodes)
@@ -2108,7 +2151,25 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             {
                 n.PeakLevel = peak;
             }
+
+            string? err = _audioService.GetNodeError(n.Id);
+            if (!string.IsNullOrWhiteSpace(err))
+            {
+                n.SetError(err);
+            }
+            else if (n.HasError)
+            {
+                n.ClearError();
+            }
+
+            var (nodeUnderruns, nodeOverruns) = _audioService.GetNodeXrunCounts(n.Id);
+            n.UpdateXrunState(nodeUnderruns, nodeOverruns, now);
         }
+    }
+
+    private void OnMeterTick(object? sender, EventArgs e)
+    {
+        UpdateNodeTelemetry();
     }
 
     public void Dispose()

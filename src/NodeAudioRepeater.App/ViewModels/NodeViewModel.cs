@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -8,10 +8,18 @@ using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.App.ViewModels;
 
+public enum NodeAlertState
+{
+    None = 0,
+    XrunWarning = 1,
+    Error = 2
+}
+
 public sealed class NodeViewModel : ViewModelBase
 {
     public const double PeakMeterTrackWidth = 240.0;
     public const double MinimapScale = 0.08;
+    public const double XrunWarningDurationSeconds = 5.0;
 
     private string _id;
     private string _name;
@@ -34,6 +42,14 @@ public sealed class NodeViewModel : ViewModelBase
     private bool _isSelected;
     private bool _isSyncingDevices;
 
+    // Диагностика, ошибки и счетчики XRun
+    private bool _hasError;
+    private string? _errorMessage;
+    private bool _hasXrunWarning;
+    private long _nodeUnderruns;
+    private long _nodeOverruns;
+    private long _lastObservedTotalXruns;
+
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
     public static int[] AvailableChannels => [1, 2, 6, 8];
@@ -44,12 +60,14 @@ public sealed class NodeViewModel : ViewModelBase
     public Action<NodeViewModel>? OnDuplicateRequested { get; set; }
     public Action<NodeViewModel>? OnDisconnectAllRequested { get; set; }
     public Action<NodeViewModel>? OnDeleteRequested { get; set; }
+    public Action<NodeViewModel>? OnRestartRequested { get; set; }
 
     public RelayCommand ToggleMuteCommand { get; }
     public RelayCommand ResetVolumeCommand { get; }
     public RelayCommand DuplicateNodeCommand { get; }
     public RelayCommand DisconnectNodeCommand { get; }
     public RelayCommand DeleteNodeCommand { get; }
+    public RelayCommand RestartNodeCommand { get; }
 
     public string Id
     {
@@ -125,6 +143,8 @@ public sealed class NodeViewModel : ViewModelBase
         }
         set
         {
+            if (_hasError) ClearError();
+
             if (value == null)
             {
                 _selectedDevice = null;
@@ -225,6 +245,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _sampleRate;
         set
         {
+            if (_hasError) ClearError();
             int valid = value > 0 ? value : 48000;
             if (SetProperty(ref _sampleRate, valid))
             {
@@ -240,6 +261,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _bitDepth;
         set
         {
+            if (_hasError) ClearError();
             int valid = (value is 16 or 24 or 32) ? value : 32;
             if (SetProperty(ref _bitDepth, valid))
             {
@@ -254,6 +276,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _channels;
         set
         {
+            if (_hasError) ClearError();
             int valid = Math.Clamp(value, 1, 32);
             if (SetProperty(ref _channels, valid))
             {
@@ -280,6 +303,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _bufferFrameSize;
         set
         {
+            if (_hasError) ClearError();
             int valid = Math.Clamp(value, 16, 8192);
             if (SetProperty(ref _bufferFrameSize, valid))
             {
@@ -294,6 +318,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _exclusiveMode;
         set
         {
+            if (_hasError) ClearError();
             if (SetProperty(ref _exclusiveMode, value))
                 OnChanged?.Invoke();
         }
@@ -326,6 +351,7 @@ public sealed class NodeViewModel : ViewModelBase
         get => _deviceId;
         set
         {
+            if (_hasError) ClearError();
             string normalized = value ?? string.Empty;
             if (SetProperty(ref _deviceId, normalized))
             {
@@ -392,6 +418,32 @@ public sealed class NodeViewModel : ViewModelBase
         set => SetProperty(ref _isSelected, value);
     }
 
+    // Состояния тревоги, ошибок и XRun
+    public bool HasError => _hasError;
+    public string? ErrorMessage => _errorMessage;
+    public bool HasXrunWarning => _hasXrunWarning;
+    public long NodeUnderruns => _nodeUnderruns;
+    public long NodeOverruns => _nodeOverruns;
+    public DateTimeOffset? LastXrunTimestamp { get; private set; }
+
+    public NodeAlertState AlertState => _hasError
+        ? NodeAlertState.Error
+        : (_hasXrunWarning ? NodeAlertState.XrunWarning : NodeAlertState.None);
+
+    public bool HasAnyAlert => AlertState != NodeAlertState.None;
+
+    public string? AlertBannerText
+    {
+        get
+        {
+            if (_hasError)
+                return _errorMessage ?? "Ошибка аудиоузла";
+            if (_hasXrunWarning)
+                return $"XRun: опуст. {_nodeUnderruns} / переполн. {_nodeOverruns}";
+            return null;
+        }
+    }
+
     public ObservableCollection<NodePinViewModel> InputPins { get; } = [];
     public ObservableCollection<NodePinViewModel> OutputPins { get; } = [];
 
@@ -408,6 +460,7 @@ public sealed class NodeViewModel : ViewModelBase
         DuplicateNodeCommand = new RelayCommand(() => OnDuplicateRequested?.Invoke(this));
         DisconnectNodeCommand = new RelayCommand(() => OnDisconnectAllRequested?.Invoke(this));
         DeleteNodeCommand = new RelayCommand(() => OnDeleteRequested?.Invoke(this));
+        RestartNodeCommand = new RelayCommand(() => OnRestartRequested?.Invoke(this));
 
         AvailableDevices.CollectionChanged += OnAvailableDevicesCollectionChanged;
         AvailableCaptureDevices.CollectionChanged += OnAvailableCaptureDevicesCollectionChanged;
@@ -415,6 +468,99 @@ public sealed class NodeViewModel : ViewModelBase
 
         InitializePins();
         UpdatePinPositions();
+    }
+
+    public void SetError(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            ClearError();
+            return;
+        }
+
+        bool errChanged = SetProperty(ref _errorMessage, message, nameof(ErrorMessage));
+        bool flagChanged = SetProperty(ref _hasError, true, nameof(HasError));
+        if (errChanged || flagChanged)
+        {
+            NotifyAlertStateChanged();
+        }
+    }
+
+    public void ClearError()
+    {
+        bool errChanged = SetProperty(ref _errorMessage, null, nameof(ErrorMessage));
+        bool flagChanged = SetProperty(ref _hasError, false, nameof(HasError));
+        if (errChanged || flagChanged)
+        {
+            NotifyAlertStateChanged();
+        }
+    }
+
+    public void UpdateXrunState(long underruns, long overruns, DateTimeOffset now)
+    {
+        long safeUnderruns = Math.Max(0, underruns);
+        long safeOverruns = Math.Max(0, overruns);
+        long total = safeUnderruns + safeOverruns;
+
+        SetProperty(ref _nodeUnderruns, safeUnderruns, nameof(NodeUnderruns));
+        SetProperty(ref _nodeOverruns, safeOverruns, nameof(NodeOverruns));
+
+        if (total > _lastObservedTotalXruns)
+        {
+            _lastObservedTotalXruns = total;
+            LastXrunTimestamp = now;
+            if (SetProperty(ref _hasXrunWarning, true, nameof(HasXrunWarning)))
+            {
+                NotifyAlertStateChanged();
+            }
+            else
+            {
+                OnPropertyChanged(nameof(AlertBannerText));
+            }
+        }
+        else if (total < _lastObservedTotalXruns)
+        {
+            _lastObservedTotalXruns = total;
+            if (total == 0)
+            {
+                ClearXrunWarning();
+            }
+        }
+        else if (_hasXrunWarning && LastXrunTimestamp.HasValue)
+        {
+            if ((now - LastXrunTimestamp.Value).TotalSeconds >= XrunWarningDurationSeconds)
+            {
+                ClearXrunWarning();
+            }
+        }
+    }
+
+    public void ClearXrunWarning()
+    {
+        LastXrunTimestamp = null;
+        if (SetProperty(ref _hasXrunWarning, false, nameof(HasXrunWarning)))
+        {
+            NotifyAlertStateChanged();
+        }
+    }
+
+    public void ResetDiagnostics()
+    {
+        _lastObservedTotalXruns = 0;
+        SetProperty(ref _nodeUnderruns, 0, nameof(NodeUnderruns));
+        SetProperty(ref _nodeOverruns, 0, nameof(NodeOverruns));
+        ClearXrunWarning();
+        ClearError();
+    }
+
+    private void NotifyAlertStateChanged()
+    {
+        OnPropertyChanged(nameof(AlertState));
+        OnPropertyChanged(nameof(HasAnyAlert));
+        OnPropertyChanged(nameof(AlertBannerText));
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(ErrorMessage));
+        OnPropertyChanged(nameof(HasXrunWarning));
     }
 
     public void SyncAvailableDevices(
