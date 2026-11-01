@@ -76,7 +76,15 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
             WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat, _config.ExclusiveMode);
             _audioClient = new WasapiAudioClient(_mmDevice);
-            _audioClient.Initialize(_config, _bufferReadyEvent.SafeWaitHandle.DangerousGetHandle(), waveFormat);
+            try
+            {
+                _audioClient.Initialize(_config, _bufferReadyEvent.SafeWaitHandle.DangerousGetHandle(), waveFormat);
+            }
+            catch
+            {
+                TeardownAudioClientUnderLock();
+                throw;
+            }
 
             var negotiated = _audioClient.NegotiatedWaveFormat ?? waveFormat;
             var hwEncoding = (negotiated.Encoding == WaveFormatEncoding.IeeeFloat || negotiated.BitsPerSample == 32)
@@ -313,10 +321,13 @@ public sealed class WasapiStreamClient : IAudioStreamClient
             if (prefillFrames > 0)
             {
                 IntPtr initialBuffer = renderClient.GetBuffer(prefillFrames);
-                unsafe
+                if (initialBuffer != IntPtr.Zero)
                 {
-                    int byteCount = prefillFrames * _hardwareFormat.BytesPerFrame;
-                    new Span<byte>((void*)initialBuffer, byteCount).Clear();
+                    unsafe
+                    {
+                        int byteCount = prefillFrames * _hardwareFormat.BytesPerFrame;
+                        new Span<byte>((void*)initialBuffer, byteCount).Clear();
+                    }
                 }
                 renderClient.ReleaseBuffer(prefillFrames, AudioClientBufferFlags.Silent);
             }
@@ -483,7 +494,6 @@ public sealed class WasapiStreamClient : IAudioStreamClient
 
     private static WaveFormat ConvertToWaveFormat(AudioFormat format, bool exclusiveMode)
     {
-        // In Shared Mode, always prefer IEEE Float32 for maximum compatibility with Windows Audio Engine AutoConvertPcm
         if (!exclusiveMode || format.IsFloat)
         {
             return WaveFormat.CreateIeeeFloatWaveFormat(format.SampleRate, format.Channels);

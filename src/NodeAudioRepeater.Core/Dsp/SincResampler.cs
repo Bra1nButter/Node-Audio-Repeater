@@ -142,6 +142,11 @@ public sealed class SincResampler : ISincResampler
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     public static float DotProduct32(ReadOnlySpan<float> coeffs, ReadOnlySpan<float> samples)
     {
+        if (coeffs.Length < 32 || samples.Length < 32)
+        {
+            return DotProductVariable(coeffs, samples, Math.Min(coeffs.Length, samples.Length));
+        }
+
         ref float cRef = ref MemoryMarshal.GetReference(coeffs);
         ref float sRef = ref MemoryMarshal.GetReference(samples);
 
@@ -193,6 +198,36 @@ public sealed class SincResampler : ISincResampler
             }
             return sum;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
+    private static float DotProductVariable(ReadOnlySpan<float> coeffs, ReadOnlySpan<float> samples, int length)
+    {
+        if (length == 32 && coeffs.Length >= 32 && samples.Length >= 32)
+            return DotProduct32(coeffs, samples);
+
+        ref float cRef = ref MemoryMarshal.GetReference(coeffs);
+        ref float sRef = ref MemoryMarshal.GetReference(samples);
+        int i = 0;
+        float sum = 0f;
+
+        if (Vector256.IsHardwareAccelerated && length >= 8)
+        {
+            Vector256<float> acc = Vector256<float>.Zero;
+            for (; i <= length - 8; i += 8)
+            {
+                Vector256<float> c = Vector256.LoadUnsafe(ref cRef, (uint)i);
+                Vector256<float> s = Vector256.LoadUnsafe(ref sRef, (uint)i);
+                acc = Vector256.Add(acc, Vector256.Multiply(c, s));
+            }
+            sum += Vector256.Sum(acc);
+        }
+
+        for (; i < length; i++)
+        {
+            sum += Unsafe.Add(ref cRef, i) * Unsafe.Add(ref sRef, i);
+        }
+        return sum;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -249,12 +284,12 @@ public sealed class SincResampler : ISincResampler
             for (int c = 0; c < channels; c++)
             {
                 ReadOnlySpan<float> samples = _staging[c].AsSpan(baseOffset, n);
-                float val0 = DotProduct32(_filterTable.AsSpan(row0Offset, n), samples);
+                float val0 = DotProductVariable(_filterTable.AsSpan(row0Offset, n), samples, n);
 
                 float outSample;
                 if (interpolate)
                 {
-                    float val1 = DotProduct32(_filterTable.AsSpan(row1Offset, n), samples);
+                    float val1 = DotProductVariable(_filterTable.AsSpan(row1Offset, n), samples, n);
                     outSample = val0 + alpha * (val1 - val0);
                 }
                 else
@@ -335,12 +370,12 @@ public sealed class SincResampler : ISincResampler
             for (int c = 0; c < channels; c++)
             {
                 ReadOnlySpan<float> samples = _staging[c].AsSpan(baseOffset, n);
-                float val0 = DotProduct32(_filterTable.AsSpan(row0Offset, n), samples);
+                float val0 = DotProductVariable(_filterTable.AsSpan(row0Offset, n), samples, n);
 
                 float outSample;
                 if (interpolate)
                 {
-                    float val1 = DotProduct32(_filterTable.AsSpan(row1Offset, n), samples);
+                    float val1 = DotProductVariable(_filterTable.AsSpan(row1Offset, n), samples, n);
                     outSample = val0 + alpha * (val1 - val0);
                 }
                 else

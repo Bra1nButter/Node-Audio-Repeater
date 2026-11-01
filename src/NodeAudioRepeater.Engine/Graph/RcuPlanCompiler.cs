@@ -11,11 +11,11 @@ namespace NodeAudioRepeater.Engine.Graph;
 
 /// <summary>
 /// Compiles the mutable AudioRoutingGraphModel into an immutable GraphExecutionPlan.
-/// Resolves QualityMode (AutoBestSource / AutoWorstSource / Manual) across nodes, dynamically inserts
-/// SincResampler and ChannelMatrix steps whenever formats differ, and scales scratch buffer capacity
-/// for multi-rate graphs up to 192kHz.
+/// Split across:
+/// - RcuPlanCompiler.cs (Core topological compilation pipeline)
+/// - RcuPlanCompiler.Helpers.cs (ChannelMatrix factory, VolumeSmoother state handoff & ClearSlotStep)
 /// </summary>
-public sealed class RcuPlanCompiler
+public sealed partial class RcuPlanCompiler
 {
     private readonly QualityModeResolver _qualityResolver = new();
     private long _generationCounter;
@@ -43,7 +43,6 @@ public sealed class RcuPlanCompiler
 
         int safeBufferFrames = Math.Clamp(bufferFrameSize > 0 ? bufferFrameSize : 128, 16, 8192);
 
-        // Determine master clock sample rate from first connected OutputDeviceNode (or fallback to first node / 48000)
         var connectedOutNode = topoResult.OrderedNodes
             .OfType<OutputDeviceNode>()
             .FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
@@ -53,49 +52,12 @@ public sealed class RcuPlanCompiler
             ?? topoResult.OrderedNodes.OfType<InputDeviceNode>().FirstOrDefault()?.DeviceFormat.SampleRate
             ?? 48000;
 
-        // Pre-resolve effective AudioFormat for every node in topological order
-        var resolvedNodeFormats = new Dictionary<string, AudioFormat>(StringComparer.OrdinalIgnoreCase);
-        foreach (var node in topoResult.OrderedNodes)
-        {
-            switch (node)
-            {
-                case InputDeviceNode inNode:
-                    resolvedNodeFormats[node.Id] = inNode.DeviceFormat;
-                    break;
-
-                case OutputDeviceNode outNode:
-                    resolvedNodeFormats[node.Id] = outNode.DeviceFormat;
-                    break;
-
-                case AudioMixerNode mixerNode:
-                    var incomingSourceFormats = graph.GetIncomingLinks(mixerNode.Id)
-                        .Select(l => resolvedNodeFormats.GetValueOrDefault(l.SourceNodeId))
-                        .Where(f => f != null)
-                        .Cast<AudioFormat>()
-                        .ToList();
-
-                    if (mixerNode.QualityMode != QualityMode.Manual && incomingSourceFormats.Count > 0 && mixerNode.BusFormat == null)
-                    {
-                        var resolved = _qualityResolver.Resolve(mixerNode.QualityMode, incomingSourceFormats, mixerNode.BusFormat);
-                        resolvedNodeFormats[node.Id] = resolved;
-                    }
-                    else
-                    {
-                        resolvedNodeFormats[node.Id] = mixerNode.BusFormat ?? _qualityResolver.Resolve(mixerNode.QualityMode, incomingSourceFormats, AudioFormat.StandardStereo48k);
-                    }
-                    break;
-
-                default:
-                    resolvedNodeFormats[node.Id] = AudioFormat.StandardStereo48k;
-                    break;
-            }
-        }
+        var resolvedNodeFormats = ResolveNodeFormats(graph, topoResult.OrderedNodes);
 
         int maxSampleRate = resolvedNodeFormats.Values.Select(f => f.SampleRate).DefaultIfEmpty(48000).Max();
         int minSampleRate = resolvedNodeFormats.Values.Select(f => f.SampleRate).DefaultIfEmpty(48000).Min();
         double maxRateScale = Math.Max(1.0, (double)maxSampleRate / Math.Max(8000, Math.Min(masterSampleRate, minSampleRate)));
 
-        // Ensure scratch pool can hold scaled multi-rate frames (e.g. 192kHz relative to 44.1kHz) and WASAPI Shared Mode bursts
         int maxScratchFramesPerBuffer = (int)Math.Ceiling(Math.Max(safeBufferFrames * 4, 4096) * maxRateScale) + 64;
 
         long generation = Interlocked.Increment(ref _generationCounter);
@@ -204,7 +166,7 @@ public sealed class RcuPlanCompiler
                     processedSlot = resampleOutSlot;
                 }
 
-                // Step B: Channel Matrix Mapping whenever channel counts differ or a custom matrix is specified
+                // Step B: Channel Matrix Mapping
                 bool needsChannelMap = currentChannels != nodeChannels || link.ConversionMetadata?.ChannelMatrix != null;
                 if (needsChannelMap)
                 {
@@ -275,7 +237,7 @@ public sealed class RcuPlanCompiler
 
         return new GraphExecutionPlan(
             generation,
-             safeBufferFrames * 4 < 4096 ? 4096 : safeBufferFrames * 4,
+            safeBufferFrames * 4 < 4096 ? 4096 : safeBufferFrames * 4,
             steps.ToArray(),
             pool,
             volumeControllers,
@@ -284,81 +246,5 @@ public sealed class RcuPlanCompiler
             ownedDisposables,
             resamplers,
             nodeVolumeSteps);
-    }
-
-    private static ChannelMatrix CreateChannelMatrix(int inCh, int outCh)
-    {
-        if (inCh == outCh) return ChannelMatrix.CreateIdentity(inCh);
-        if (inCh == 2 && outCh == 1) return ChannelMatrix.CreateStereoToMono();
-        if (inCh == 1 && outCh == 2) return ChannelMatrix.CreateMonoToStereo();
-        if (inCh == 6 && outCh == 2) return ChannelMatrix.Create5Point1ToStereo();
-        if (inCh == 8 && outCh == 2) return ChannelMatrix.Create7Point1ToStereo();
-        if (inCh == 8 && outCh == 6) return ChannelMatrix.Create7Point1To5Point1();
-        if (inCh == 2 && outCh == 6) return ChannelMatrix.CreateStereoTo5Point1(distributeSurrounds: true);
-
-        float[] weights = new float[inCh * outCh];
-        int min = Math.Min(inCh, outCh);
-        for (int i = 0; i < min; i++) weights[i * inCh + i] = 1.0f;
-        if (outCh > inCh && inCh == 1)
-        {
-            for (int r = 0; r < outCh; r++) weights[r] = 1.0f;
-        }
-        return new ChannelMatrix(inCh, outCh, weights);
-    }
-
-    private sealed class ClearSlotStep : IGraphExecutionStep
-    {
-        private readonly int _slot;
-        private readonly int _channels;
-        private readonly int _nodeSampleRate;
-        private readonly int _masterSampleRate;
-        public string StepName { get; }
-
-        public ClearSlotStep(string nodeName, int slot, int channels, int nodeSampleRate, int masterSampleRate)
-        {
-            StepName = $"Clear:{nodeName}";
-            _slot = slot;
-            _channels = Math.Max(1, channels);
-            _nodeSampleRate = nodeSampleRate > 0 ? nodeSampleRate : 48000;
-            _masterSampleRate = masterSampleRate > 0 ? masterSampleRate : 48000;
-        }
-
-        public void Execute(GraphExecutionContext context)
-        {
-            int frames = (_nodeSampleRate == _masterSampleRate)
-                ? context.FrameCount
-                : Math.Max(1, (int)Math.Round(context.FrameCount * ((double)_nodeSampleRate / _masterSampleRate)));
-            int maxFrames = context.Pool.SlotCapacityFloats / _channels;
-            if (frames > maxFrames) frames = maxFrames;
-            context.SetSlotFrames(_slot, frames);
-            context.Pool.ClearSlot(_slot, frames * _channels);
-        }
-    }
-
-    private static IVolumeController ResolveVolumeController(
-        string entityId,
-        float targetGain,
-        bool isMuted,
-        int sampleRate,
-        GraphExecutionPlan? previousPlan)
-    {
-        if (previousPlan != null && previousPlan.TryGetVolumeController(entityId, out var prevController) && prevController != null)
-        {
-            var controller = new VolumeSmoother(
-                initialGain: prevController.CurrentGain,
-                muted: isMuted,
-                sampleRate: sampleRate);
-            controller.Gain = targetGain;
-            return controller;
-        }
-        else
-        {
-            var controller = new VolumeSmoother(
-                initialGain: 0.0f,
-                muted: isMuted,
-                sampleRate: sampleRate);
-            controller.Gain = targetGain;
-            return controller;
-        }
     }
 }

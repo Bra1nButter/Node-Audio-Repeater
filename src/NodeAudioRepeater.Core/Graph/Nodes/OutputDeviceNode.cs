@@ -27,6 +27,7 @@ public sealed class OutputDeviceNode : AudioNode
     }
 
     public AudioStreamConfig StreamConfig { get; set; }
+    public QualityMode QualityMode { get; set; } = QualityMode.Manual;
 
     public AudioPin DefaultInputPin { get; }
 

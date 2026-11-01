@@ -24,7 +24,7 @@ public struct SpscConsumerState
 
 /// <summary>
 /// Ultra-high-performance lock-free Single-Producer Single-Consumer (SPSC) circular ring buffer.
-/// Includes non-blocking overrun protection and latency-bounding discard operations.
+/// Includes atomic overrun/underrun accounting and CAS-protected backlog discard operations.
 /// </summary>
 public sealed class LockFreeSpscRingBuffer<T> where T : struct
 {
@@ -91,7 +91,7 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
     {
         if (source.IsEmpty) return 0;
 
-        long currentWrite = _producer.WriteIndex;
+        long currentWrite = Volatile.Read(ref _producer.WriteIndex);
         long currentCachedRead = _producer.CachedReadIndex;
         int freeSpace = (int)(_capacity - (currentWrite - currentCachedRead));
 
@@ -105,7 +105,7 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         int toWrite = Math.Min(source.Length, freeSpace);
         if (toWrite <= 0)
         {
-            _producer.OverrunCount++;
+            Interlocked.Increment(ref _producer.OverrunCount);
             return 0;
         }
 
@@ -124,7 +124,7 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
         if (toWrite < source.Length)
         {
-            _producer.OverrunCount++;
+            Interlocked.Increment(ref _producer.OverrunCount);
         }
 
         return toWrite;
@@ -139,66 +139,71 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
     {
         if (destination.IsEmpty) return 0;
 
-        long currentRead = _consumer.ReadIndex;
-        long currentCachedWrite = _consumer.CachedWriteIndex;
-        int available = (int)(currentCachedWrite - currentRead);
-
-        if (available < destination.Length)
+        while (true)
         {
-            currentCachedWrite = Volatile.Read(ref _producer.WriteIndex);
-            _consumer.CachedWriteIndex = currentCachedWrite;
-            available = (int)(currentCachedWrite - currentRead);
+            long currentRead = Volatile.Read(ref _consumer.ReadIndex);
+            long currentCachedWrite = _consumer.CachedWriteIndex;
+            int available = (int)(currentCachedWrite - currentRead);
+
+            if (available < destination.Length)
+            {
+                currentCachedWrite = Volatile.Read(ref _producer.WriteIndex);
+                _consumer.CachedWriteIndex = currentCachedWrite;
+                available = (int)(currentCachedWrite - currentRead);
+            }
+
+            int toRead = Math.Min(destination.Length, available);
+            if (toRead <= 0)
+            {
+                Interlocked.Increment(ref _consumer.UnderrunCount);
+                return 0;
+            }
+
+            int readOffset = (int)(currentRead & _mask);
+            int firstChunk = Math.Min(toRead, _capacity - readOffset);
+
+            _buffer.AsSpan(readOffset, firstChunk).CopyTo(destination.Slice(0, firstChunk));
+
+            int secondChunk = toRead - firstChunk;
+            if (secondChunk > 0)
+            {
+                _buffer.AsSpan(0, secondChunk).CopyTo(destination.Slice(firstChunk, secondChunk));
+            }
+
+            if (Interlocked.CompareExchange(ref _consumer.ReadIndex, currentRead + toRead, currentRead) == currentRead)
+            {
+                if (toRead < destination.Length)
+                {
+                    Interlocked.Increment(ref _consumer.UnderrunCount);
+                }
+                return toRead;
+            }
         }
-
-        int toRead = Math.Min(destination.Length, available);
-        if (toRead <= 0)
-        {
-            _consumer.UnderrunCount++;
-            return 0;
-        }
-
-        int readOffset = (int)(currentRead & _mask);
-        int firstChunk = Math.Min(toRead, _capacity - readOffset);
-
-        _buffer.AsSpan(readOffset, firstChunk).CopyTo(destination.Slice(0, firstChunk));
-
-        int secondChunk = toRead - firstChunk;
-        if (secondChunk > 0)
-        {
-            _buffer.AsSpan(0, secondChunk).CopyTo(destination.Slice(firstChunk, secondChunk));
-        }
-
-        Volatile.Write(ref _consumer.ReadIndex, currentRead + toRead);
-
-        if (toRead < destination.Length)
-        {
-            _consumer.UnderrunCount++;
-        }
-
-        return toRead;
     }
 
     /// <summary>
-    /// Advances the consumer read pointer to discard stale backlog elements and bound latency.
-    /// Safe to call on the consumer thread.
+    /// Atomically advances the consumer read pointer to discard stale backlog elements and bound latency.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int DiscardOldest(int maxElementsToDiscard)
     {
         if (maxElementsToDiscard <= 0) return 0;
 
-        long currentRead = Volatile.Read(ref _consumer.ReadIndex);
-        long currentWrite = Volatile.Read(ref _producer.WriteIndex);
-        int available = (int)Math.Clamp(currentWrite - currentRead, 0, _capacity);
-        int toDiscard = Math.Min(maxElementsToDiscard, available);
-
-        if (toDiscard > 0)
+        while (true)
         {
-            Volatile.Write(ref _consumer.ReadIndex, currentRead + toDiscard);
-            _consumer.CachedWriteIndex = currentWrite;
-        }
+            long currentRead = Volatile.Read(ref _consumer.ReadIndex);
+            long currentWrite = Volatile.Read(ref _producer.WriteIndex);
+            int available = (int)Math.Clamp(currentWrite - currentRead, 0, _capacity);
+            int toDiscard = Math.Min(maxElementsToDiscard, available);
 
-        return toDiscard;
+            if (toDiscard <= 0) return 0;
+
+            if (Interlocked.CompareExchange(ref _consumer.ReadIndex, currentRead + toDiscard, currentRead) == currentRead)
+            {
+                _consumer.CachedWriteIndex = currentWrite;
+                return toDiscard;
+            }
+        }
     }
 
     /// <summary>
@@ -214,7 +219,7 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
     public void ResetCounters()
     {
-        Volatile.Write(ref _producer.OverrunCount, 0);
-        Volatile.Write(ref _consumer.UnderrunCount, 0);
+        Interlocked.Exchange(ref _producer.OverrunCount, 0);
+        Interlocked.Exchange(ref _consumer.UnderrunCount, 0);
     }
 }

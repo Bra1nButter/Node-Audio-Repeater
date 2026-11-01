@@ -22,7 +22,7 @@ public sealed record AudioFormat
 
     public bool IsFloat => Encoding == AudioEncoding.IeeeFloat ||
                            (Encoding == AudioEncoding.Extensible && SubFormat == AudioSubFormats.IeeeFloat) ||
-                           BitDepth == 32;
+                           (BitDepth == 32 && Encoding != AudioEncoding.Pcm && SubFormat != AudioSubFormats.Pcm);
 
     public AudioFormat(
         int sampleRate,
@@ -43,7 +43,7 @@ public sealed record AudioFormat
         BitDepth = bitDepth;
         Channels = channels;
         Encoding = encoding;
-        SubFormat = subFormat ?? (bitDepth == 32 ? AudioSubFormats.IeeeFloat : AudioSubFormats.Pcm);
+        SubFormat = subFormat ?? (encoding == AudioEncoding.Pcm || bitDepth != 32 ? AudioSubFormats.Pcm : AudioSubFormats.IeeeFloat);
         ChannelMask = channelMask != 0 ? channelMask : GetDefaultChannelMask(channels);
     }
 

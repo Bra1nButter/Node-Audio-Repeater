@@ -68,17 +68,15 @@ public sealed class WatermarkController : IWatermarkController
         float error = (_filteredFrames - targetFrames) / targetFrames; // normalized error [-1, 1]
 
         // Direction adjustment based on role:
-        // When ResamplerProducesIntoBuffer: e > 0 (too full) -> increase ratio (produce fewer frames) -> positive
-        // When ResamplerConsumesFromBuffer: e > 0 (too full) -> increase ratio (consume more frames) -> positive
-        // Both roles with ratio = Fin/Fout increase ratio to drain buffer
-        float dir = _config.Role == WatermarkRole.ResamplerProducesIntoBuffer ? 1f : 1f;
+        // When ResamplerProducesIntoBuffer: e > 0 (too full) -> increase ratio Fin/Fout (produce fewer frames) -> +1f
+        // When ResamplerConsumesFromBuffer: inverted feedback polarity -> -1f
+        float dir = _config.Role == WatermarkRole.ResamplerProducesIntoBuffer ? 1f : -1f;
         float signedError = error * dir;
 
         // Proportional term
         float pTerm = _config.Kp * signedError;
 
-        // Integral term with anti-windup clamping:
-        // Allow integration if adjustment is within bounds, or if error is driving it out of saturation
+        // Integral term with anti-windup clamping
         float candidateIntegrator = _integrator + signedError * deltaSeconds;
         float candidateAdjustment = pTerm + _config.Ki * candidateIntegrator;
 

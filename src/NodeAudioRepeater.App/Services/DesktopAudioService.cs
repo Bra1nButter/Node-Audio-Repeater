@@ -95,13 +95,23 @@ public sealed class DesktopAudioService : IDisposable
         ArgumentNullException.ThrowIfNull(graph);
         _bufferFrameSize = Math.Clamp(bufferFrameSize, 16, 4096);
 
-        var firstNode = graph.Nodes.FirstOrDefault();
-        if (firstNode is InputDeviceNode inNode)
+        var masterOutput = graph.Nodes
+            .OfType<OutputDeviceNode>()
+            .FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
+            ?? graph.Nodes.OfType<OutputDeviceNode>().FirstOrDefault();
+
+        if (masterOutput != null)
+        {
+            _sampleRate = masterOutput.DeviceFormat.SampleRate;
+        }
+        else if (graph.Nodes.OfType<InputDeviceNode>().FirstOrDefault() is { } inNode)
+        {
             _sampleRate = inNode.DeviceFormat.SampleRate;
-        else if (firstNode is OutputDeviceNode outNode)
-            _sampleRate = outNode.DeviceFormat.SampleRate;
+        }
         else
+        {
             _sampleRate = 48000;
+        }
 
         _engine.SetGraph(graph, _bufferFrameSize);
     }
@@ -146,16 +156,9 @@ public sealed class DesktopAudioService : IDisposable
         {
             foreach (var node in _engine.Graph.Nodes)
             {
-                var capBuf = plan.GetCaptureBuffer(node.Id);
-                if (capBuf != null)
-                {
-                    overruns += capBuf.OverrunCount;
-                }
-                var renBuf = plan.GetRenderBuffer(node.Id);
-                if (renBuf != null)
-                {
-                    underruns += renBuf.UnderrunCount;
-                }
+                var (nodeUnderruns, nodeOverruns) = _engine.GetNodeXrunCounts(node.Id);
+                underruns += nodeUnderruns;
+                overruns += nodeOverruns;
             }
         }
 

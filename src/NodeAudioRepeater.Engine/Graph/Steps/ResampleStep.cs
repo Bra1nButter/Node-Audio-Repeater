@@ -66,15 +66,13 @@ public sealed class ResampleStep : IGraphExecutionStep
         Span<float> input = context.Pool.GetSlot(_inputSlot, inFrames * _channels);
         Span<float> output = context.Pool.GetSlot(_outputSlot, outFrames * _channels);
 
-        // Adaptive ratio micro-adjustment to ensure producedFrames tracks outFrames without drift
-        double nominalRatio = _resampler.NominalRatio;
         if (_watermarkController != null)
         {
-            _resampler.CurrentRatio = _watermarkController.EffectiveRatio;
+            _resampler.CurrentRatio = _watermarkController.Update(inFrames, context.DeltaTimeSeconds);
         }
         else
         {
-            _resampler.CurrentRatio = nominalRatio;
+            _resampler.CurrentRatio = _resampler.NominalRatio;
         }
 
         _resampler.ProcessInterleaved(input, output, out _, out int producedFrames);
@@ -88,8 +86,6 @@ public sealed class ResampleStep : IGraphExecutionStep
             }
         }
 
-        // If fractional phase rounding or initial FIR group delay produced 1-2 fewer frames than outFrames,
-        // hold/decay the last valid sample rather than zero-clearing (which causes audible clicks/buzzing).
         if (producedFrames < outFrames)
         {
             for (int f = producedFrames; f < outFrames; f++)

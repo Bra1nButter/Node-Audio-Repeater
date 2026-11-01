@@ -16,6 +16,8 @@ public static class PresetMappingExtensions
     {
         ArgumentNullException.ThrowIfNull(graph);
 
+        int defaultBuffer = engineSettings?.DefaultLatency ?? 128;
+
         var preset = new GraphPresetDto
         {
             Name = presetName ?? "Current Graph",
@@ -36,53 +38,51 @@ public static class PresetMappingExtensions
                     Channels = p.Channels
                 })).ToList();
 
-                var (nodeType, devId, devRole, format, bufSize, excl, qMode) = node switch
+                var (nodeType, devId, adapterName, devRole, format, bufSize, excl, qMode, limiter) = node switch
                 {
                     InputDeviceNode inNode => (
                         NodeTypeDto.InputDevice,
                         inNode.DeviceId,
+                        inNode.AdapterName,
                         (string?)null,
                         AudioFormatDto.FromAudioFormat(inNode.DeviceFormat),
                         inNode.StreamConfig.BufferFrameSize,
                         inNode.StreamConfig.ExclusiveMode,
-                        inNode.QualityMode switch
-                        {
-                            QualityMode.AutoWorstSource => QualityModeDto.AutoWorstSource,
-                            QualityMode.AutoBestSource => QualityModeDto.AutoBestSource,
-                            _ => QualityModeDto.Manual
-                        }
+                        MapQualityModeToDto(inNode.QualityMode),
+                        false
                     ),
                     OutputDeviceNode outNode => (
                         NodeTypeDto.OutputDevice,
                         outNode.DeviceId,
+                        outNode.AdapterName,
                         (string?)null,
                         AudioFormatDto.FromAudioFormat(outNode.DeviceFormat),
                         outNode.StreamConfig.BufferFrameSize,
                         outNode.StreamConfig.ExclusiveMode,
-                        QualityModeDto.Manual
+                        MapQualityModeToDto(outNode.QualityMode),
+                        false
                     ),
                     AudioMixerNode mixerNode => (
                         NodeTypeDto.Mixer,
                         (string?)null,
                         (string?)null,
+                        (string?)null,
                         AudioFormatDto.FromAudioFormat(mixerNode.BusFormat ?? AudioFormat.StandardStereo48k),
-                        128,
+                        defaultBuffer,
                         false,
-                        mixerNode.QualityMode switch
-                        {
-                            QualityMode.AutoWorstSource => QualityModeDto.AutoWorstSource,
-                            QualityMode.AutoBestSource => QualityModeDto.AutoBestSource,
-                            _ => QualityModeDto.Manual
-                        }
+                        MapQualityModeToDto(mixerNode.QualityMode),
+                        mixerNode.EnableSafetyLimiter
                     ),
                     _ => (
                         NodeTypeDto.Processing,
                         (string?)null,
                         (string?)null,
+                        (string?)null,
                         new AudioFormatDto(),
-                        128,
+                        defaultBuffer,
                         false,
-                        QualityModeDto.Manual
+                        QualityModeDto.Manual,
+                        true
                     )
                 };
 
@@ -91,6 +91,7 @@ public static class PresetMappingExtensions
                     Id = node.Id,
                     Type = nodeType,
                     Name = node.Name,
+                    AdapterName = adapterName,
                     Position = new NodePositionDto(node.PositionX, node.PositionY),
                     DeviceId = devId,
                     DeviceRole = devRole,
@@ -98,6 +99,7 @@ public static class PresetMappingExtensions
                     BufferSize = bufSize,
                     ExclusiveMode = excl,
                     QualityMode = qMode,
+                    EnableLimiter = limiter,
                     Volume = node.Volume,
                     IsMuted = node.IsMuted,
                     Ports = ports
@@ -148,12 +150,14 @@ public static class PresetMappingExtensions
         {
             var format = nodeDto.Format.ToAudioFormat();
             var streamConfig = new AudioStreamConfig(
-                bufferFrameSize: nodeDto.BufferSize,
+                bufferFrameSize: Math.Clamp(nodeDto.BufferSize, 16, 8192),
                 exclusiveMode: nodeDto.ExclusiveMode,
                 targetSampleRate: format.SampleRate,
                 targetBitDepth: format.BitDepth,
                 targetChannels: format.Channels
             );
+
+            string adapterName = string.IsNullOrWhiteSpace(nodeDto.AdapterName) ? nodeDto.Name : nodeDto.AdapterName;
 
             AudioNode node = nodeDto.Type switch
             {
@@ -161,38 +165,35 @@ public static class PresetMappingExtensions
                     nodeDto.Id,
                     nodeDto.Name,
                     nodeDto.DeviceId ?? Guid.NewGuid().ToString(),
-                    nodeDto.Name,
+                    adapterName,
                     format,
                     streamConfig)
                 {
-                    QualityMode = nodeDto.QualityMode switch
-                    {
-                        QualityModeDto.AutoWorstSource => QualityMode.AutoWorstSource,
-                        QualityModeDto.AutoBestSource => QualityMode.AutoBestSource,
-                        _ => QualityMode.Manual
-                    }
+                    QualityMode = MapQualityModeFromDto(nodeDto.QualityMode)
                 },
                 NodeTypeDto.OutputDevice => new OutputDeviceNode(
                     nodeDto.Id,
                     nodeDto.Name,
                     nodeDto.DeviceId ?? Guid.NewGuid().ToString(),
-                    nodeDto.Name,
+                    adapterName,
                     format,
-                    streamConfig),
+                    streamConfig)
+                {
+                    QualityMode = MapQualityModeFromDto(nodeDto.QualityMode)
+                },
                 NodeTypeDto.Mixer => new AudioMixerNode(
                     nodeDto.Id,
                     nodeDto.Name,
                     format.Channels,
                     format)
                 {
-                    QualityMode = nodeDto.QualityMode switch
-                    {
-                        QualityModeDto.AutoWorstSource => QualityMode.AutoWorstSource,
-                        QualityModeDto.AutoBestSource => QualityMode.AutoBestSource,
-                        _ => QualityMode.Manual
-                    }
+                    QualityMode = MapQualityModeFromDto(nodeDto.QualityMode),
+                    EnableSafetyLimiter = nodeDto.EnableLimiter
                 },
                 _ => new AudioMixerNode(nodeDto.Id, nodeDto.Name, format.Channels, format)
+                {
+                    EnableSafetyLimiter = nodeDto.EnableLimiter
+                }
             };
 
             node.PositionX = nodeDto.Position.X;
@@ -237,4 +238,18 @@ public static class PresetMappingExtensions
 
         return graph;
     }
+
+    private static QualityModeDto MapQualityModeToDto(QualityMode mode) => mode switch
+    {
+        QualityMode.AutoWorstSource => QualityModeDto.AutoWorstSource,
+        QualityMode.AutoBestSource => QualityModeDto.AutoBestSource,
+        _ => QualityModeDto.Manual
+    };
+
+    private static QualityMode MapQualityModeFromDto(QualityModeDto dto) => dto switch
+    {
+        QualityModeDto.AutoWorstSource => QualityMode.AutoWorstSource,
+        QualityModeDto.AutoBestSource => QualityMode.AutoBestSource,
+        _ => QualityMode.Manual
+    };
 }
