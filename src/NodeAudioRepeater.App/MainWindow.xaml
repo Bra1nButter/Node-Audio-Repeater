@@ -19,7 +19,7 @@
             <RowDefinition Height="Auto"/> <!-- Status Bar -->
         </Grid.RowDefinitions>
 
-        <!-- TOP TOOLBAR (Responsive WrapPanel with 6 Logical Clusters) -->
+        <!-- TOP TOOLBAR -->
         <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="16,8">
             <WrapPanel x:Name="ToolbarWrapPanel" Orientation="Horizontal" VerticalAlignment="Center">
 
@@ -74,7 +74,7 @@
                                  Click="OnSelectStringTableView"/>
                 </StackPanel>
 
-                <!-- Cluster 5: Node Adding & Populate System I/O Actions (WP-1 Toggle) -->
+                <!-- Cluster 5: Node Adding & Populate System I/O Actions -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4">
                     <Button Content="+ Вход" Command="{Binding AddInputNodeCommand}" Margin="0,0,4,0"/>
                     <Button Content="+ Повторитель" Command="{Binding AddRepeaterNodeCommand}" Margin="0,0,4,0"/>
@@ -215,7 +215,7 @@
                           IsHitTestVisible="False"
                           Visibility="Collapsed"/>
 
-                    <!-- Nodes (Cards) -->
+                    <!-- Nodes (Cards) with Echo Pulse Effect -->
                     <ItemsControl ItemsSource="{Binding Nodes}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -230,218 +230,369 @@
                         </ItemsControl.ItemContainerStyle>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                <Border Width="260" Background="{StaticResource CardBrush}"
-                                        BorderBrush="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
-                                        BorderThickness="1.5" CornerRadius="8"
-                                        MouseDown="OnNodeMouseDown"
-                                        MouseMove="OnNodeMouseMove"
-                                        MouseUp="OnNodeMouseUp">
-                                    <Border.Effect>
-                                        <DropShadowEffect BlurRadius="12" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
-                                    </Border.Effect>
+                                <Grid Width="260">
+                                    <!-- Echo Wave 1 (External pulsating halo) -->
+                                    <Border x:Name="EchoWave1"
+                                            CornerRadius="8"
+                                            BorderThickness="2"
+                                            Background="Transparent"
+                                            IsHitTestVisible="False"
+                                            Opacity="0"
+                                            RenderTransformOrigin="0.5,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform ScaleX="1.0" ScaleY="1.0"/>
+                                        </Border.RenderTransform>
+                                    </Border>
 
-                                    <!-- Right-Click ContextMenu for Node Card -->
-                                    <Border.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="🔇 Включить / выключить Mute" Command="{Binding ToggleMuteCommand}"/>
-                                            <MenuItem Header="🎚 Сбросить громкость (100%)" Command="{Binding ResetVolumeCommand}"/>
-                                            <MenuItem Header="📋 Дублировать узел" Command="{Binding DuplicateNodeCommand}"/>
-                                            <MenuItem Header="✂ Отключить все связи узла" Command="{Binding DisconnectNodeCommand}"/>
-                                            <Separator/>
-                                            <MenuItem Header="🗑 Удалить узел" Command="{Binding DeleteNodeCommand}"/>
-                                        </ContextMenu>
-                                    </Border.ContextMenu>
+                                    <!-- Echo Wave 2 (Trailing echo wave) -->
+                                    <Border x:Name="EchoWave2"
+                                            CornerRadius="8"
+                                            BorderThickness="2"
+                                            Background="Transparent"
+                                            IsHitTestVisible="False"
+                                            Opacity="0"
+                                            RenderTransformOrigin="0.5,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform ScaleX="1.0" ScaleY="1.0"/>
+                                        </Border.RenderTransform>
+                                    </Border>
 
-                                    <Grid Margin="10">
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto"/> <!-- Header -->
-                                            <RowDefinition Height="Auto"/> <!-- VU Meter -->
-                                            <RowDefinition Height="Auto"/> <!-- Pins -->
-                                            <RowDefinition Height="Auto"/> <!-- Controls -->
-                                        </Grid.RowDefinitions>
+                                    <!-- Main Node Card -->
+                                    <Border x:Name="NodeCardBorder"
+                                            Width="260"
+                                            Background="{StaticResource CardBrush}"
+                                            BorderBrush="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
+                                            BorderThickness="1.5" CornerRadius="8"
+                                            MouseDown="OnNodeMouseDown"
+                                            MouseMove="OnNodeMouseMove"
+                                            MouseUp="OnNodeMouseUp">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="12" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
+                                        </Border.Effect>
 
-                                        <!-- Header -->
-                                        <Grid Grid.Row="0" Margin="0,0,0,8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                                    <Border HorizontalAlignment="Left" Background="#2C2C36" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
-                                                        <TextBlock Text="{Binding NodeType, Converter={StaticResource NodeTypeToBadgeTextConverter}}"
-                                                                   Foreground="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
-                                                                   FontSize="9" FontWeight="Bold"/>
-                                                    </Border>
-                                                    <Button Content="{Binding MuteButtonText}"
-                                                            Command="{Binding ToggleMuteCommand}"
-                                                            Padding="5,1" FontSize="9" Height="18"
-                                                            Margin="0,0,4,0"/>
-                                                    <CheckBox Content="LIM"
-                                                              ToolTip="Мягкий защитный пиковый лимитер"
-                                                              IsChecked="{Binding EnableLimiter, Mode=TwoWay}"
-                                                              Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                              FontSize="9" VerticalAlignment="Center"/>
-                                                    <CheckBox Content="EXCL"
-                                                              ToolTip="Монопольный режим WASAPI Exclusive"
-                                                              IsChecked="{Binding ExclusiveMode, Mode=TwoWay}"
-                                                              Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                              FontSize="9" VerticalAlignment="Center"/>
+                                        <!-- Right-Click ContextMenu for Node Card -->
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="🔄 Перезапустить узел" Command="{Binding RestartNodeCommand}"/>
+                                                <Separator/>
+                                                <MenuItem Header="🔇 Включить / выключить Mute" Command="{Binding ToggleMuteCommand}"/>
+                                                <MenuItem Header="🎚 Сбросить громкость (100%)" Command="{Binding ResetVolumeCommand}"/>
+                                                <MenuItem Header="📋 Дублировать узел" Command="{Binding DuplicateNodeCommand}"/>
+                                                <MenuItem Header="✂ Отключить все связи узла" Command="{Binding DisconnectNodeCommand}"/>
+                                                <Separator/>
+                                                <MenuItem Header="🗑 Удалить узел" Command="{Binding DeleteNodeCommand}"/>
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+
+                                        <Grid Margin="10">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/> <!-- 0: Header -->
+                                                <RowDefinition Height="Auto"/> <!-- 1: Alert Banner (Error/XRun) -->
+                                                <RowDefinition Height="Auto"/> <!-- 2: VU Meter -->
+                                                <RowDefinition Height="Auto"/> <!-- 3: Pins -->
+                                                <RowDefinition Height="Auto"/> <!-- 4: Controls -->
+                                            </Grid.RowDefinitions>
+
+                                            <!-- 0: Header -->
+                                            <Grid Grid.Row="0" Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <Border HorizontalAlignment="Left" Background="#2C2C36" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                                                            <TextBlock Text="{Binding NodeType, Converter={StaticResource NodeTypeToBadgeTextConverter}}"
+                                                                       Foreground="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
+                                                                       FontSize="9" FontWeight="Bold"/>
+                                                        </Border>
+                                                        <Button Content="{Binding MuteButtonText}"
+                                                                Command="{Binding ToggleMuteCommand}"
+                                                                Padding="5,1" FontSize="9" Height="18"
+                                                                Margin="0,0,4,0"/>
+                                                        <CheckBox Content="LIM"
+                                                                  ToolTip="Мягкий защитный пиковый лимитер"
+                                                                  IsChecked="{Binding EnableLimiter, Mode=TwoWay}"
+                                                                  Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                                  FontSize="9" VerticalAlignment="Center"/>
+                                                        <CheckBox Content="EXCL"
+                                                                  ToolTip="Монопольный режим WASAPI Exclusive"
+                                                                  IsChecked="{Binding ExclusiveMode, Mode=TwoWay}"
+                                                                  Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                                  FontSize="9" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                                             Background="Transparent" BorderThickness="0"
+                                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                                             FontWeight="Bold" FontSize="13"/>
                                                 </StackPanel>
-                                                <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
-                                                         Background="Transparent" BorderThickness="0"
-                                                         Foreground="{StaticResource TextPrimaryBrush}"
-                                                         FontWeight="Bold" FontSize="13"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                                <Button Content="📋" Width="20" Height="20" Padding="0" Margin="0,0,2,0"
-                                                        ToolTip="Дублировать узел"
-                                                        Command="{Binding DuplicateNodeCommand}"
-                                                        Background="Transparent" BorderThickness="0" Foreground="#A1A1AA"/>
-                                                <Button Content="✕" Width="20" Height="20" Padding="0"
-                                                        ToolTip="Удалить узел"
-                                                        Background="Transparent" BorderThickness="0" Foreground="#71717A"
-                                                        Click="OnDeleteNodeClick"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                                    <Button Content="🔄" Width="20" Height="20" Padding="0" Margin="0,0,2,0"
+                                                            ToolTip="Перезапустить узел и сбросить ошибки/XRun"
+                                                            Command="{Binding RestartNodeCommand}"
+                                                            Background="Transparent" BorderThickness="0" Foreground="#A1A1AA"/>
+                                                    <Button Content="📋" Width="20" Height="20" Padding="0" Margin="0,0,2,0"
+                                                            ToolTip="Дублировать узел"
+                                                            Command="{Binding DuplicateNodeCommand}"
+                                                            Background="Transparent" BorderThickness="0" Foreground="#A1A1AA"/>
+                                                    <Button Content="✕" Width="20" Height="20" Padding="0"
+                                                            ToolTip="Удалить узел"
+                                                            Background="Transparent" BorderThickness="0" Foreground="#71717A"
+                                                            Click="OnDeleteNodeClick"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- 1: Alert Banner (Visible on Error or XRun) -->
+                                            <Border Grid.Row="1" Margin="0,0,0,6" Padding="6,3" CornerRadius="4"
+                                                    Visibility="{Binding HasAnyAlert, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#381E1E"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                                        <Setter Property="BorderThickness" Value="1"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
+                                                                <Setter Property="Background" Value="#382E1E"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding AlertBannerText}" FontSize="9" FontWeight="SemiBold" TextWrapping="Wrap">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource AccentRedBrush}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
+                                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+
+                                            <!-- 2: Live Peak VU Meter -->
+                                            <Border Grid.Row="2" Height="6" Margin="0,0,0,8" Background="#16161B" CornerRadius="2" ClipToBounds="True">
+                                                <Border HorizontalAlignment="Left"
+                                                        Width="{Binding PeakLevelWidth}"
+                                                        Background="{StaticResource DawPeakMeterBrush}"
+                                                        CornerRadius="2"/>
+                                            </Border>
+
+                                            <!-- 3: Pins Area -->
+                                            <Grid Grid.Row="3" Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Input Pins (Left) -->
+                                                <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
+                                                            <StackPanel Orientation="Horizontal" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
+                                                                <Ellipse Width="10" Height="10" Fill="{StaticResource AccentCyanBrush}" Margin="0,0,6,0"/>
+                                                                <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+
+                                                <!-- Output Pins (Right) -->
+                                                <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
+                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
+                                                                <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                                <Ellipse Width="10" Height="10" Fill="{StaticResource AccentEmeraldBrush}"/>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Grid>
+
+                                            <!-- 4: Controls, Device, Quality & Channel/Format Settings -->
+                                            <StackPanel Grid.Row="4">
+                                                <!-- Device Name / Role -->
+                                                <TextBlock Text="{Binding DeviceDisplayName}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
+
+                                                <!-- Input Capture Device Selector -->
+                                                <Grid Margin="0,0,0,5" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="Вход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <ComboBox Grid.Column="1"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
+                                                              ItemsSource="{Binding AvailableCaptureDevices}"
+                                                              SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+                                                              DisplayMemberPath="Name"/>
+                                                </Grid>
+
+                                                <!-- Output Render Device Selector -->
+                                                <Grid Margin="0,0,0,5" Visibility="{Binding IsOutputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="Выход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <ComboBox Grid.Column="1"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
+                                                              ItemsSource="{Binding AvailableRenderDevices}"
+                                                              SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+                                                              DisplayMemberPath="Name"/>
+                                                </Grid>
+
+                                                <!-- Volume Fader -->
+                                                <Grid Margin="0,0,0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="Громк.:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                                            Value="{Binding Volume, Mode=TwoWay}"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" VerticalAlignment="Center" FontSize="10" FontWeight="Bold" Margin="6,0,0,0" Width="36" TextAlignment="Right"/>
+                                                </Grid>
+
+                                                <!-- Quality Mode Selector -->
+                                                <Grid Margin="0,0,0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <ComboBox Grid.Column="1"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
+                                                              ItemsSource="{Binding AvailableQualityModes}"
+                                                              SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
+                                                </Grid>
+
+                                                <!-- Interactive SampleRate, BitDepth, Channels & Buffer Controls -->
+                                                <Grid Margin="0,0,0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="1.25*"/>
+                                                        <ColumnDefinition Width="0.9*"/>
+                                                        <ColumnDefinition Width="0.85*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <ComboBox Grid.Column="0"
+                                                              ToolTip="Частота дискретизации (Гц)"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
+                                                              ItemsSource="{Binding AvailableSampleRates}"
+                                                              SelectedItem="{Binding SampleRate, Mode=TwoWay}"
+                                                              Margin="0,0,3,0"/>
+                                                    <ComboBox Grid.Column="1"
+                                                              ToolTip="Разрядность (Бит)"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
+                                                              ItemsSource="{Binding AvailableBitDepths}"
+                                                              SelectedItem="{Binding BitDepth, Mode=TwoWay}"
+                                                              Margin="0,0,3,0"/>
+                                                    <ComboBox Grid.Column="2"
+                                                              ToolTip="Количество аудиоканалов (1=Mono, 2=Stereo, 6=5.1, 8=7.1)"
+                                                              Style="{StaticResource DawCompactComboBoxStyle}"
+                                                              ItemsSource="{Binding AvailableChannels}"
+                                                              SelectedItem="{Binding Channels, Mode=TwoWay}"/>
+                                                </Grid>
+
+                                                <!-- Format Summary & Latency Readout -->
+                                                <Grid Margin="0,2,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding FormatSummaryText}" FontSize="9" Foreground="#71717A" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding LatencyMsText}" FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource AccentEmeraldBrush}" VerticalAlignment="Center"/>
+                                                </Grid>
                                             </StackPanel>
                                         </Grid>
+                                    </Border>
+                                </Grid>
 
-                                        <!-- Live Peak VU Meter -->
-                                        <Border Grid.Row="1" Height="6" Margin="0,0,0,8" Background="#16161B" CornerRadius="2" ClipToBounds="True">
-                                            <Border HorizontalAlignment="Left"
-                                                    Width="{Binding PeakLevelWidth}"
-                                                    Background="{StaticResource DawPeakMeterBrush}"
-                                                    CornerRadius="2"/>
-                                        </Border>
+                                <!-- DataTemplate Triggers for Red & Yellow Echo Animations -->
+                                <DataTemplate.Triggers>
+                                    <!-- 1. Red Echo Storyboard (AlertState == Error) -->
+                                    <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.Error}">
+                                        <Setter TargetName="EchoWave1" Property="BorderBrush" Value="#EF4444"/>
+                                        <Setter TargetName="EchoWave2" Property="BorderBrush" Value="#EF4444"/>
+                                        <Setter TargetName="NodeCardBorder" Property="BorderBrush" Value="#EF4444"/>
+                                        <Setter TargetName="NodeCardBorder" Property="Effect">
+                                            <Setter.Value>
+                                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.6" Color="#EF4444"/>
+                                            </Setter.Value>
+                                        </Setter>
+                                        <DataTrigger.EnterActions>
+                                            <BeginStoryboard x:Name="RedEchoStoryboard">
+                                                <Storyboard RepeatBehavior="Forever">
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave1"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                     From="1.0" To="1.14" Duration="0:0:1.2"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave1"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                     From="1.0" To="1.18" Duration="0:0:1.2"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave1"
+                                                                     Storyboard.TargetProperty="Opacity"
+                                                                     From="0.85" To="0.0" Duration="0:0:1.2"/>
 
-                                        <!-- Pins Area -->
-                                        <Grid Grid.Row="2" Margin="0,0,0,8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave2"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                     From="1.0" To="1.14" Duration="0:0:1.2" BeginTime="0:0:0.6"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave2"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                     From="1.0" To="1.18" Duration="0:0:1.2" BeginTime="0:0:0.6"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave2"
+                                                                     Storyboard.TargetProperty="Opacity"
+                                                                     From="0.85" To="0.0" Duration="0:0:1.2" BeginTime="0:0:0.6"/>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </DataTrigger.EnterActions>
+                                        <DataTrigger.ExitActions>
+                                            <StopStoryboard BeginStoryboardName="RedEchoStoryboard"/>
+                                        </DataTrigger.ExitActions>
+                                    </DataTrigger>
 
-                                            <!-- Input Pins (Left) -->
-                                            <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                        <StackPanel Orientation="Horizontal" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                            <Ellipse Width="10" Height="10" Fill="{StaticResource AccentCyanBrush}" Margin="0,0,6,0"/>
-                                                            <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                    <!-- 2. Yellow Echo Storyboard (AlertState == XrunWarning) -->
+                                    <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
+                                        <Setter TargetName="EchoWave1" Property="BorderBrush" Value="#F59E0B"/>
+                                        <Setter TargetName="EchoWave2" Property="BorderBrush" Value="#F59E0B"/>
+                                        <Setter TargetName="NodeCardBorder" Property="BorderBrush" Value="#F59E0B"/>
+                                        <Setter TargetName="NodeCardBorder" Property="Effect">
+                                            <Setter.Value>
+                                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.6" Color="#F59E0B"/>
+                                            </Setter.Value>
+                                        </Setter>
+                                        <DataTrigger.EnterActions>
+                                            <BeginStoryboard x:Name="YellowEchoStoryboard">
+                                                <Storyboard RepeatBehavior="Forever">
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave1"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                     From="1.0" To="1.14" Duration="0:0:1.2"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave1"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                     From="1.0" To="1.18" Duration="0:0:1.2"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave1"
+                                                                     Storyboard.TargetProperty="Opacity"
+                                                                     From="0.85" To="0.0" Duration="0:0:1.2"/>
 
-                                            <!-- Output Pins (Right) -->
-                                            <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                            <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                            <Ellipse Width="10" Height="10" Fill="{StaticResource AccentEmeraldBrush}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Grid>
-
-                                        <!-- Controls, Device, Quality & Channel/Format Settings -->
-                                        <StackPanel Grid.Row="3">
-                                            <!-- Device Name / Role -->
-                                            <TextBlock Text="{Binding DeviceDisplayName}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
-
-                                            <!-- Input Capture Device Selector -->
-                                            <Grid Margin="0,0,0,5" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="Вход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                <ComboBox Grid.Column="1"
-                                                          Style="{StaticResource DawCompactComboBoxStyle}"
-                                                          ItemsSource="{Binding AvailableCaptureDevices}"
-                                                          SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
-                                                          DisplayMemberPath="Name"/>
-                                            </Grid>
-
-                                            <!-- Output Render Device Selector -->
-                                            <Grid Margin="0,0,0,5" Visibility="{Binding IsOutputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="Выход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                <ComboBox Grid.Column="1"
-                                                          Style="{StaticResource DawCompactComboBoxStyle}"
-                                                          ItemsSource="{Binding AvailableRenderDevices}"
-                                                          SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
-                                                          DisplayMemberPath="Name"/>
-                                            </Grid>
-
-                                            <!-- Volume Fader -->
-                                            <Grid Margin="0,0,0,5">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="Громк.:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
-                                                        Value="{Binding Volume, Mode=TwoWay}"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" VerticalAlignment="Center" FontSize="10" FontWeight="Bold" Margin="6,0,0,0" Width="36" TextAlignment="Right"/>
-                                            </Grid>
-
-                                            <!-- Quality Mode Selector -->
-                                            <Grid Margin="0,0,0,5">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                <ComboBox Grid.Column="1"
-                                                          Style="{StaticResource DawCompactComboBoxStyle}"
-                                                          ItemsSource="{Binding AvailableQualityModes}"
-                                                          SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
-                                            </Grid>
-
-                                            <!-- Interactive SampleRate, BitDepth, Channels & Buffer Controls -->
-                                            <Grid Margin="0,0,0,4">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="1.25*"/>
-                                                    <ColumnDefinition Width="0.9*"/>
-                                                    <ColumnDefinition Width="0.85*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <ComboBox Grid.Column="0"
-                                                          ToolTip="Частота дискретизации (Гц)"
-                                                          Style="{StaticResource DawCompactComboBoxStyle}"
-                                                          ItemsSource="{Binding AvailableSampleRates}"
-                                                          SelectedItem="{Binding SampleRate, Mode=TwoWay}"
-                                                          Margin="0,0,3,0"/>
-                                                <ComboBox Grid.Column="1"
-                                                          ToolTip="Разрядность (Бит)"
-                                                          Style="{StaticResource DawCompactComboBoxStyle}"
-                                                          ItemsSource="{Binding AvailableBitDepths}"
-                                                          SelectedItem="{Binding BitDepth, Mode=TwoWay}"
-                                                          Margin="0,0,3,0"/>
-                                                <ComboBox Grid.Column="2"
-                                                          ToolTip="Количество аудиоканалов (1=Mono, 2=Stereo, 6=5.1, 8=7.1)"
-                                                          Style="{StaticResource DawCompactComboBoxStyle}"
-                                                          ItemsSource="{Binding AvailableChannels}"
-                                                          SelectedItem="{Binding Channels, Mode=TwoWay}"/>
-                                            </Grid>
-
-                                            <!-- Format Summary & Latency Readout -->
-                                            <Grid Margin="0,2,0,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding FormatSummaryText}" FontSize="9" Foreground="#71717A" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding LatencyMsText}" FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource AccentEmeraldBrush}" VerticalAlignment="Center"/>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave2"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                                     From="1.0" To="1.14" Duration="0:0:1.2" BeginTime="0:0:0.6"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave2"
+                                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                                     From="1.0" To="1.18" Duration="0:0:1.2" BeginTime="0:0:0.6"/>
+                                                    <DoubleAnimation Storyboard.TargetName="EchoWave2"
+                                                                     Storyboard.TargetProperty="Opacity"
+                                                                     From="0.85" To="0.0" Duration="0:0:1.2" BeginTime="0:0:0.6"/>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </DataTrigger.EnterActions>
+                                        <DataTrigger.ExitActions>
+                                            <StopStoryboard BeginStoryboardName="YellowEchoStoryboard"/>
+                                        </DataTrigger.ExitActions>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -471,7 +622,6 @@
                                     MouseDown="OnMinimapMouseDown"
                                     MouseMove="OnMinimapMouseMove"
                                     MouseUp="OnMinimapMouseUp">
-                                <!-- Minimap Node Rectangles -->
                                 <ItemsControl ItemsSource="{Binding Nodes}" IsHitTestVisible="False">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
@@ -495,7 +645,6 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
 
-                                <!-- Minimap Viewport Camera Frame -->
                                 <Border x:Name="MinimapViewportRect"
                                         Canvas.Left="{Binding MinimapViewportLeft}"
                                         Canvas.Top="{Binding MinimapViewportTop}"
@@ -565,9 +714,9 @@
             <!-- 2. STRING INTERPRETATION & FULL TABLE STUDIO VIEW -->
             <Grid Visibility="{Binding IsStringTableView, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="DslEditorColumn" Width="0.85*" MinWidth="320"/> <!-- DSL Text Editor -->
-                    <ColumnDefinition Width="5"/> <!-- Splitter -->
-                    <ColumnDefinition x:Name="RouteTableColumn" Width="1.55*" MinWidth="420"/> <!-- Complete Table Configuration Studio -->
+                    <ColumnDefinition x:Name="DslEditorColumn" Width="0.85*" MinWidth="320"/>
+                    <ColumnDefinition Width="5"/>
+                    <ColumnDefinition x:Name="RouteTableColumn" Width="1.55*" MinWidth="420"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- Left: String Interpretation DSL Script Editor -->
@@ -621,7 +770,7 @@
                             <RowDefinition Height="*"/>    <!-- Routes Matrix DataGrid -->
                         </Grid.RowDefinitions>
 
-                        <!-- Section 1: Nodes Table Header & Quick Add Actions (WP-1 Toggle) -->
+                        <!-- Section 1: Nodes Table Header & Quick Add Actions -->
                         <Grid Grid.Row="0" Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -657,7 +806,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Nodes Configuration DataGrid -->
+                        <!-- Nodes Configuration DataGrid with Restart Button -->
                         <DataGrid x:Name="NodesDataGrid"
                                   Grid.Row="1"
                                   ItemsSource="{Binding Nodes}"
@@ -782,6 +931,7 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <StackPanel Orientation="Horizontal" Margin="2,0">
+                                                <Button Content="🔄" ToolTip="Перезапустить узел" Command="{Binding RestartNodeCommand}" Padding="6,2" FontSize="10" Margin="0,0,3,0"/>
                                                 <Button Content="📋" ToolTip="Дублировать" Command="{Binding DuplicateNodeCommand}" Padding="6,2" FontSize="10" Margin="0,0,3,0"/>
                                                 <Button Content="✕" ToolTip="Удалить узел" Command="{Binding DeleteNodeCommand}" Padding="6,2" FontSize="10" Background="#3F1D1D" Foreground="#EF4444"/>
                                             </StackPanel>
