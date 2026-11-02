@@ -38,7 +38,7 @@ public static class PresetMappingExtensions
                     Channels = p.Channels
                 })).ToList();
 
-                var (nodeType, devId, adapterName, devRole, format, bufSize, excl, qMode, limiter) = node switch
+                var (nodeType, devId, adapterName, devRole, format, bufSize, excl, qMode, limiter, keepAlive) = node switch
                 {
                     InputDeviceNode inNode => (
                         NodeTypeDto.InputDevice,
@@ -49,6 +49,7 @@ public static class PresetMappingExtensions
                         inNode.StreamConfig.BufferFrameSize,
                         inNode.StreamConfig.ExclusiveMode,
                         QualityModeDto.Manual,
+                        false,
                         false
                     ),
                     OutputDeviceNode outNode => (
@@ -60,6 +61,7 @@ public static class PresetMappingExtensions
                         outNode.StreamConfig.BufferFrameSize,
                         outNode.StreamConfig.ExclusiveMode,
                         QualityModeDto.Manual,
+                        false,
                         false
                     ),
                     AudioMixerNode mixerNode => (
@@ -71,7 +73,8 @@ public static class PresetMappingExtensions
                         defaultBuffer,
                         false,
                         MapQualityModeToDto(mixerNode.QualityMode),
-                        mixerNode.EnableSafetyLimiter
+                        mixerNode.EnableSafetyLimiter,
+                        mixerNode.EnableKeepAlive
                     ),
                     _ => (
                         NodeTypeDto.Processing,
@@ -82,7 +85,8 @@ public static class PresetMappingExtensions
                         defaultBuffer,
                         false,
                         QualityModeDto.Manual,
-                        true
+                        true,
+                        false
                     )
                 };
 
@@ -100,6 +104,7 @@ public static class PresetMappingExtensions
                     ExclusiveMode = excl,
                     QualityMode = qMode,
                     EnableLimiter = limiter,
+                    EnableKeepAlive = keepAlive,
                     Volume = node.Volume,
                     IsMuted = node.IsMuted,
                     Ports = ports
@@ -182,11 +187,13 @@ public static class PresetMappingExtensions
                     format)
                 {
                     QualityMode = MapQualityModeFromDto(nodeDto.QualityMode),
-                    EnableSafetyLimiter = nodeDto.EnableLimiter
+                    EnableSafetyLimiter = nodeDto.EnableLimiter,
+                    EnableKeepAlive = nodeDto.EnableKeepAlive
                 },
                 _ => new AudioMixerNode(nodeDto.Id, nodeDto.Name, format.Channels, format)
                 {
-                    EnableSafetyLimiter = nodeDto.EnableLimiter
+                    EnableSafetyLimiter = nodeDto.EnableLimiter,
+                    EnableKeepAlive = nodeDto.EnableKeepAlive
                 }
             };
 

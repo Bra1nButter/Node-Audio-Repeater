@@ -7,8 +7,8 @@ using NodeAudioRepeater.Core.Models;
 namespace NodeAudioRepeater.Core.Graph;
 
 /// <summary>
-/// Repeater / Mixer node with dynamic pin allocation:
-/// Always maintains (X occupied + 1 free) input pins and (Y occupied + 1 free) output pins.
+/// Repeater / Mixer node with dynamic pin allocation (X occupied + 1 free)
+/// and optional sub-audible Keep-Alive tone generation to prevent speaker standby.
 /// </summary>
 public sealed class AudioMixerNode : AudioNode
 {
@@ -44,6 +44,12 @@ public sealed class AudioMixerNode : AudioNode
 
     public ChannelMatrix? CustomMatrix { get; set; }
     public bool EnableSafetyLimiter { get; set; } = true;
+
+    /// <summary>
+    /// When enabled, continuously injects an inaudible 18 Hz (-72 dBFS) pilot tone
+    /// so connected Bluetooth, S/PDIF, or active studio speakers never enter sleep mode.
+    /// </summary>
+    public bool EnableKeepAlive { get; set; }
 
     public AudioPin DefaultInputPin => InputPinList.LastOrDefault() ?? EnsureFreeInputPin([]);
     public AudioPin DefaultOutputPin => OutputPinList.LastOrDefault() ?? EnsureFreeOutputPin([]);
@@ -105,16 +111,12 @@ public sealed class AudioMixerNode : AudioNode
         return EnsureFreeOutputPin(occupiedIds);
     }
 
-    /// <summary>
-    /// Enforces the (X occupied + 1 free) invariant for both InputPins and OutputPins.
-    /// </summary>
     public void SyncDynamicPins(
         IEnumerable<RouteLink> incomingLinks,
         IEnumerable<RouteLink> outgoingLinks)
     {
         int ch = _busFormat?.Channels ?? 2;
 
-        // 1. Input Pins: retain occupied pins in order, remove extra free pins, ensure exactly 1 free pin at the end
         var occupiedInIds = incomingLinks
             .Select(l => l.TargetPortId)
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -159,7 +161,6 @@ public sealed class AudioMixerNode : AudioNode
             InputPinList.Add(p);
         }
 
-        // 2. Output Pins: retain occupied pins in order, remove extra free pins, ensure exactly 1 free pin at the end
         var occupiedOutIds = outgoingLinks
             .Select(l => l.SourcePortId)
             .Where(id => !string.IsNullOrWhiteSpace(id))

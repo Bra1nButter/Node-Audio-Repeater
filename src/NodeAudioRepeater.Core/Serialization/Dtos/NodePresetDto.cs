@@ -16,6 +16,7 @@ public sealed record NodePresetDto
     public bool ExclusiveMode { get; init; }
     public QualityModeDto QualityMode { get; init; } = QualityModeDto.Manual;
     public bool EnableLimiter { get; init; } = true;
+    public bool EnableKeepAlive { get; init; }
     public float Volume { get; init; } = 1.0f;
     public bool IsMuted { get; init; }
     public List<PortDto> Ports { get; init; } = [];

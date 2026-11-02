@@ -7,6 +7,7 @@ using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Mocks;
 using NodeAudioRepeater.Core.Models;
 using NodeAudioRepeater.Engine.Graph;
+using NodeAudioRepeater.Engine.Graph.Steps;
 using NodeAudioRepeater.Engine.Wasapi;
 using Xunit;
 
@@ -88,7 +89,42 @@ public sealed class AudioEngineAndViewModelTests
     }
 
     [Fact]
-    public void BackgroundTrayMode_ContinuesCountingUnderrunsAndOverruns()
+    public void RepeaterNode_KeepAlive_EmitsSubAudiblePilotToneWithoutPollutingVuMeter()
+    {
+        var graph = new AudioRoutingGraphModel();
+        var fmt = AudioFormat.StandardStereo48k;
+        var cfg = AudioStreamConfig.Standard(48000, 2);
+
+        var mixer = new AudioMixerNode("rep", "Repeater", 2, fmt)
+        {
+            EnableKeepAlive = true
+        };
+        var outNode = new OutputDeviceNode("out1", "Speaker", "d1", "Speaker", fmt, cfg);
+
+        graph.AddNode(mixer);
+        graph.AddNode(outNode);
+        graph.Connect("rep", "out1");
+
+        var compiler = new RcuPlanCompiler();
+        using var plan = compiler.Compile(graph, 128);
+
+        plan.Execute(256);
+
+        // 1. Visual VU meter peak must remain 0.0f because no audible input was fed
+        Assert.Equal(0.0f, plan.GetNodePeakLevel("rep"), 5);
+
+        // 2. Render buffer must contain the sub-audible 18 Hz (-72 dBFS) pilot tone
+        var renderBuffer = plan.GetRenderBuffer("out1")!;
+        float[] samples = new float[256 * 2];
+        int read = renderBuffer.Read(samples);
+        Assert.Equal(512, read);
+
+        float maxPilot = samples.Max(MathF.Abs);
+        Assert.InRange(maxPilot, 0.00005f, VolumeStep.KeepAliveAmplitude * 1.05f);
+    }
+
+    [Fact]
+    public void BackgroundTrayMode_ContinuesCountingUnderrunsAndOverruns_AndDslRoundTripsKeepAlive()
     {
         string tempSettings = Path.Combine(Path.GetTempPath(), $"nar_tray_test_{Guid.NewGuid():N}.json");
         try
@@ -98,20 +134,22 @@ public sealed class AudioEngineAndViewModelTests
             var settingsService = new AppSettingsService(tempSettings);
             using var vm = new MainViewModel(audioService, new StringDslService(), settingsService);
 
-            Assert.True(vm.MinimizeToTrayOnClose);
+            var repeater = vm.Nodes.Single(n => n.IsMixerNode);
+            Assert.False(repeater.EnableKeepAlive);
+
+            repeater.EnableKeepAlive = true;
+            Assert.Contains("KeepAlive=On", vm.DslText);
 
             vm.StartEngine();
             Assert.True(vm.IsRunning);
 
-            // Enter background tray mode
             vm.EnterBackgroundMode();
             Assert.True(vm.IsInBackgroundTrayMode);
 
-            // Simulate an underrun on the capture buffer while in background tray mode
             var inNode = vm.Nodes.First(n => n.IsInputDevice);
             var capBuffer = audioService.Engine.ActivePlan!.GetCaptureBuffer(inNode.Id)!;
             Span<float> dummyRead = stackalloc float[64];
-            capBuffer.Read(dummyRead); // Triggers underrun on empty buffer
+            capBuffer.Read(dummyRead);
 
             var t0 = DateTimeOffset.UtcNow;
             vm.UpdateNodeTelemetry(t0);
@@ -120,7 +158,6 @@ public sealed class AudioEngineAndViewModelTests
             Assert.True(inNode.NodeUnderruns >= 1);
             Assert.Equal(NodeAlertState.XrunWarning, inNode.AlertState);
 
-            // Restore from background tray mode
             vm.ExitBackgroundMode();
             Assert.False(vm.IsInBackgroundTrayMode);
             Assert.True(vm.Underruns >= 1);

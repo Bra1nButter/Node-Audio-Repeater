@@ -24,7 +24,7 @@ public sealed class AudioRoutingStateStore
     public int DisconnectAllNodeLinks(string nodeId);
     public RouteLink? Connect(string sourceNodeId, string? sourcePortId, string targetNodeId, string? targetPortId, float volume = 1.0f, bool isMuted = false);
     public bool Disconnect(string linkId);
-    public RoutingMutationKind UpdateNodeFromViewModel(...);
+    public RoutingMutationKind UpdateNodeFromViewModel(..., bool enableLimiter, bool enableKeepAlive = false, bool notify = true);
     public void UpdateLinkParameters(string linkId, float volume, bool isMuted);
     public void RecalculateGraphState();
 }
@@ -32,9 +32,7 @@ public sealed class AudioRoutingStateStore
 
 ---
 
-## 2. Динамический узел-повторитель (`AudioMixerNode`)
-
-Поддерживает инвариант `X занятых + 1 свободный` для входных и выходных пинов:
+## 2. Динамический узел-повторитель и Анти-сон (`AudioMixerNode` & `VolumeStep`)
 
 ```csharp
 public sealed class AudioMixerNode : AudioNode
@@ -42,11 +40,28 @@ public sealed class AudioMixerNode : AudioNode
     public QualityMode QualityMode { get; set; }
     public AudioFormat? BusFormat { get; set; }
     public bool EnableSafetyLimiter { get; set; }
+    public bool EnableKeepAlive { get; set; } // Генерация 18 Гц (-72 dBFS) против засыпания колонок
 
     public AudioPin GetOrCreateInputPin(string? requestedPinId, IReadOnlyCollection<RouteLink> activeIncomingLinks);
     public AudioPin GetOrCreateOutputPin(string? requestedPinId, IReadOnlyCollection<RouteLink> activeOutgoingLinks);
     public void SyncDynamicPins(IEnumerable<RouteLink> incomingLinks, IEnumerable<RouteLink> outgoingLinks);
 }
+
+public sealed class VolumeStep : IGraphExecutionStep
+{
+    public const double KeepAliveFrequencyHz = 18.0;
+    public const float KeepAliveAmplitude = 0.00025f; // -72 dBFS
+
+    public bool EnableKeepAlive { get; set; }
+    public float ConsumePeak();
+}
+```
+
+В `GraphExecutionPlan`:
+```csharp
+public bool TrySetVolume(string entityId, float volume);
+public bool TrySetMute(string entityId, bool muted);
+public bool TrySetKeepAlive(string nodeId, bool enabled);
 ```
 
 ---
@@ -62,6 +77,10 @@ public sealed partial class NodeViewModel : ViewModelBase
     public const double XrunWarningDurationSeconds = 5.0;
     public const double PeakHoldDurationSeconds = 5.0;
 
+    public bool EnableLimiter { get; set; }
+    public bool EnableKeepAlive { get; set; }
+    public RelayCommand ToggleKeepAliveCommand { get; }
+
     public float PeakLevel { get; set; }
     public float PeakHoldLevel { get; }
     public bool IsClipping { get; }
@@ -73,36 +92,5 @@ public sealed partial class NodeViewModel : ViewModelBase
     public double PeakHoldOffset { get; }
     public bool ShowPeakHoldMarker { get; }
     public string StatusBannerText { get; }
-
-    public void UpdatePeakLevel(float rawLevel, DateTimeOffset now);
-    public void ResetPeakAndClip();
-    public void UpdateXrunState(long underruns, long overruns, DateTimeOffset now);
-    public void ResetDiagnostics();
-}
-```
-
----
-
-## 4. Фоновый режим и системный трей (`TrayIconService` & `MemoryOptimizer`)
-
-```csharp
-public sealed class TrayIconService : IDisposable
-{
-    public Func<bool>? IsEngineRunningProvider { get; set; }
-    public Func<(long Underruns, long Overruns)>? XrunStatsProvider { get; set; }
-
-    public event EventHandler? RestoreRequested;
-    public event EventHandler? ToggleEngineRequested;
-    public event EventHandler? ResetXrunRequested;
-    public event EventHandler? ExitRequested;
-
-    public void Show(string? tooltip = null);
-    public void UpdateTooltip(string tooltip);
-    public void Hide();
-}
-
-public static class MemoryOptimizer
-{
-    public static void OptimizeForBackgroundMode(bool isAudioEngineRunning = true);
 }
 ```

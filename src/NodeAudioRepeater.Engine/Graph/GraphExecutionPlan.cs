@@ -89,6 +89,16 @@ public sealed class GraphExecutionPlan : IDisposable
         return false;
     }
 
+    public bool TrySetKeepAlive(string nodeId, bool enabled)
+    {
+        if (_nodeVolumeSteps.TryGetValue(nodeId, out var step))
+        {
+            step.EnableKeepAlive = enabled;
+            return true;
+        }
+        return false;
+    }
+
     public bool TryGetVolumeController(string entityId, out IVolumeController? controller) =>
         _volumeControllers.TryGetValue(entityId, out controller);
 

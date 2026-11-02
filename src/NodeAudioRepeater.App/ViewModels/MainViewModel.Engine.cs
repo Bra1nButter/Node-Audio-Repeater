@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
+using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.App.ViewModels;
@@ -139,6 +140,10 @@ public sealed partial class MainViewModel
         {
             activePlan.TrySetVolume(node.Id, node.Volume);
             activePlan.TrySetMute(node.Id, node.IsMuted);
+            if (node is AudioMixerNode mixer)
+            {
+                activePlan.TrySetKeepAlive(mixer.Id, mixer.EnableKeepAlive);
+            }
         }
 
         foreach (var link in _stateStore.Graph.Links)
@@ -252,7 +257,6 @@ public sealed partial class MainViewModel
             return;
         }
 
-        // Always update global & per-node Underruns/Overruns and errors even when minimized to tray!
         var stats = _audioService.GetStats();
         Underruns = stats.Underruns;
         Overruns = stats.Overruns;
@@ -276,7 +280,6 @@ public sealed partial class MainViewModel
             float enginePeak = _audioService.GetPeakLevel(n.Id);
             if (_isInBackgroundTrayMode)
             {
-                // In background tray mode, still capture sticky CLIP (>= 1.0f) without animating UI bars
                 if (enginePeak >= 1.0f)
                 {
                     n.UpdatePeakLevel(enginePeak, now);

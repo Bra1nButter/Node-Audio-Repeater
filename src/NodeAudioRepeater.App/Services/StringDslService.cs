@@ -66,6 +66,8 @@ public sealed class StringDslService
                     sb.Append(" | Ch=").Append(format.Channels);
                     sb.Append(" | Quality=").Append(FormatQualityMode(mixerNode.QualityMode));
                     sb.Append(" | Limiter=").Append(mixerNode.EnableSafetyLimiter ? "On" : "Off");
+                    if (mixerNode.EnableKeepAlive)
+                        sb.Append(" | KeepAlive=On");
                     break;
             }
 
@@ -209,6 +211,7 @@ public sealed class StringDslService
         bool exclusive = false;
         QualityMode? explicitQuality = null;
         bool limiter = false;
+        bool keepAlive = false;
         double posX = 100;
         double posY = 100;
 
@@ -264,6 +267,10 @@ public sealed class StringDslService
                 case "limiter":
                     limiter = val.Equals("on", StringComparison.OrdinalIgnoreCase) || val.Equals("true", StringComparison.OrdinalIgnoreCase);
                     break;
+                case "keepalive":
+                case "keep":
+                    keepAlive = val.Equals("on", StringComparison.OrdinalIgnoreCase) || val.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    break;
                 case "pos":
                     ParsePosition(val, out posX, out posY);
                     break;
@@ -293,7 +300,8 @@ public sealed class StringDslService
             node = new AudioMixerNode(id, name, channels, format)
             {
                 QualityMode = explicitQuality ?? QualityMode.Manual,
-                EnableSafetyLimiter = limiter
+                EnableSafetyLimiter = limiter,
+                EnableKeepAlive = keepAlive
             };
         }
 

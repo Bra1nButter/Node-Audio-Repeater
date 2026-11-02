@@ -15,7 +15,7 @@ public enum RoutingMutationKind
 
 /// <summary>
 /// Central hidden Single Source of Truth (SSoT) for the routing system.
-/// Distinguishes structural/format mutations from gain/mute or layout updates
+/// Distinguishes structural/format mutations from gain/mute/keep-alive or layout updates
 /// so the audio engine only recompiles RCU plans when topology or formats actually change.
 /// </summary>
 public sealed class AudioRoutingStateStore
@@ -132,6 +132,7 @@ public sealed class AudioRoutingStateStore
         string deviceDisplayName,
         QualityMode qualityMode,
         bool enableLimiter,
+        bool enableKeepAlive = false,
         bool notify = true)
     {
         var node = _graph.GetNode(nodeId);
@@ -194,8 +195,13 @@ public sealed class AudioRoutingStateStore
                 {
                     formatOrHardwareChanged = true;
                 }
+                if (mixerNode.EnableKeepAlive != enableKeepAlive)
+                {
+                    gainOrMuteChanged = true;
+                }
                 mixerNode.QualityMode = qualityMode;
                 mixerNode.EnableSafetyLimiter = enableLimiter;
+                mixerNode.EnableKeepAlive = enableKeepAlive;
                 mixerNode.BusFormat = format;
                 break;
         }

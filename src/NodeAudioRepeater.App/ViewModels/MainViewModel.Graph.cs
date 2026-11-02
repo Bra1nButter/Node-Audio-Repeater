@@ -39,6 +39,7 @@ public sealed partial class MainViewModel
             PositionY = 60,
             QualityMode = QualityMode.AutoBestSource,
             EnableSafetyLimiter = true,
+            EnableKeepAlive = false,
             Volume = 1.0f
         };
 
@@ -111,7 +112,8 @@ public sealed partial class MainViewModel
             PositionX = MixerColumnX,
             PositionY = 50 + ((count - 1) * VerticalNodeSpacing),
             QualityMode = QualityMode.AutoBestSource,
-            EnableSafetyLimiter = true
+            EnableSafetyLimiter = true,
+            EnableKeepAlive = false
         };
 
         _stateStore.AddNode(domainNode);
@@ -167,7 +169,8 @@ public sealed partial class MainViewModel
             _ => new AudioMixerNode(newId, $"{source.Name} (Копия)", source.Channels, fmt)
             {
                 QualityMode = source.QualityMode,
-                EnableSafetyLimiter = source.EnableLimiter
+                EnableSafetyLimiter = source.EnableLimiter,
+                EnableKeepAlive = source.EnableKeepAlive
             }
         };
 
@@ -319,6 +322,7 @@ public sealed partial class MainViewModel
                     PositionY = midY,
                     QualityMode = QualityMode.AutoBestSource,
                     EnableSafetyLimiter = true,
+                    EnableKeepAlive = false,
                     Volume = 1.0f
                 };
 
@@ -410,13 +414,10 @@ public sealed partial class MainViewModel
             n.DeviceDisplayName,
             n.QualityMode,
             n.EnableLimiter,
+            n.EnableKeepAlive,
             notify);
     }
 
-    /// <summary>
-    /// Non-destructively reconciles all UI projections (Nodes, Connections, RouteRows, DslText)
-    /// from the Central State Store (_stateStore.Graph).
-    /// </summary>
     public void SyncProjectionsFromStore()
     {
         if (_isSyncing) return;
@@ -428,7 +429,6 @@ public sealed partial class MainViewModel
             var domainLinks = graph.Links;
             var domainNodeIds = new HashSet<string>(domainNodes.Select(n => n.Id), StringComparer.OrdinalIgnoreCase);
 
-            // 1. Reconcile NodeViewModels
             for (int i = Nodes.Count - 1; i >= 0; i--)
             {
                 if (!domainNodeIds.Contains(Nodes[i].Id))
@@ -465,7 +465,6 @@ public sealed partial class MainViewModel
                 }
             }
 
-            // 2. Reconcile ConnectionViewModels (Canvas Wires)
             var domainLinkIds = new HashSet<string>(domainLinks.Select(l => l.Id), StringComparer.OrdinalIgnoreCase);
             for (int i = Connections.Count - 1; i >= 0; i--)
             {
@@ -504,7 +503,6 @@ public sealed partial class MainViewModel
                 }
             }
 
-            // 3. Reconcile RouteRowViewModels (Table Studio) in-place without destroying rows
             for (int i = RouteRows.Count - 1; i >= 0; i--)
             {
                 if (!domainLinkIds.Contains(RouteRows[i].ConnectionId))
@@ -555,7 +553,6 @@ public sealed partial class MainViewModel
                 }
             }
 
-            // 4. Reconcile DSL Script Text
             var positions = Nodes.ToDictionary(n => n.Id, n => (n.X, n.Y), StringComparer.OrdinalIgnoreCase);
             DslText = _dslService.FormatGraphToDsl(graph, positions);
             _hasUnappliedDslEdits = false;

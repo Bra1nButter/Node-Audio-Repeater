@@ -5,35 +5,55 @@ using NodeAudioRepeater.Core.Dsp;
 namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
-/// Applies anti-click volume gain smoothing [0.0, 2.0] and soft-knee peak limiting in-place.
-/// Accumulates peak maxima between UI polls and applies sample-rate-accurate envelope release
-/// so the UI VU meter never flickers or drops to zero between WASAPI packets.
+/// Applies anti-click volume gain smoothing [0.0, 2.0], soft-knee peak limiting,
+/// and optional sub-audible Keep-Alive pilot tone injection (18 Hz @ -72 dBFS) after peak metering.
 /// </summary>
 public sealed class VolumeStep : IGraphExecutionStep
 {
+    /// <summary>
+    /// Sub-audible 18 Hz frequency (below the 20 Hz human hearing threshold).
+    /// </summary>
+    public const double KeepAliveFrequencyHz = 18.0;
+
+    /// <summary>
+    /// -72.04 dBFS amplitude (~8 LSB in 16-bit PCM, ~2097 LSB in 24-bit PCM):
+    /// Inaudible to the ear and below the -48 dB VU meter floor, yet sufficient to keep DACs and speakers awake.
+    /// </summary>
+    public const float KeepAliveAmplitude = 0.00025f;
+
     private readonly IVolumeController _volumeController;
     private readonly IPeakLimiter? _peakLimiter;
     private readonly int _slot;
     private readonly int _channels;
     private float _envelopePeak;
     private float _maxPeakSinceLastPoll;
+    private volatile bool _enableKeepAlive;
+    private double _keepAlivePhase;
 
     public string StepName { get; }
     public IVolumeController Controller => _volumeController;
     public float LastPeak => Volatile.Read(ref _maxPeakSinceLastPoll);
+
+    public bool EnableKeepAlive
+    {
+        get => _enableKeepAlive;
+        set => _enableKeepAlive = value;
+    }
 
     public VolumeStep(
         string entityName,
         IVolumeController volumeController,
         IPeakLimiter? peakLimiter,
         int slot,
-        int channels)
+        int channels,
+        bool enableKeepAlive = false)
     {
         StepName = $"Volume:{entityName}";
         _volumeController = volumeController ?? throw new ArgumentNullException(nameof(volumeController));
         _peakLimiter = peakLimiter;
         _slot = slot;
         _channels = Math.Max(1, channels);
+        _enableKeepAlive = enableKeepAlive;
     }
 
     public void Execute(GraphExecutionContext context)
@@ -48,6 +68,8 @@ public sealed class VolumeStep : IGraphExecutionStep
         _volumeController.Process(buffer, frames, _channels);
         _peakLimiter?.Process(buffer, frames, _channels);
 
+        // 1. Measure true signal peak BEFORE adding the sub-audible keep-alive pilot tone
+        // so the visual VU meter only reflects actual audio.
         float blockPeak = 0f;
         for (int i = 0; i < totalSamples; i++)
         {
@@ -59,7 +81,7 @@ public sealed class VolumeStep : IGraphExecutionStep
         else if (blockPeak > 1.5f) blockPeak = 1.5f;
 
         int sampleRate = Math.Max(8000, _volumeController.SampleRate);
-        float decayCoeff = MathF.Exp(-frames / (sampleRate * 0.12f)); // 120ms smooth hardware envelope
+        float decayCoeff = MathF.Exp(-frames / (sampleRate * 0.12f));
 
         if (blockPeak >= _envelopePeak)
         {
@@ -76,6 +98,31 @@ public sealed class VolumeStep : IGraphExecutionStep
         if (candidate >= currentMax)
         {
             Volatile.Write(ref _maxPeakSinceLastPoll, candidate);
+        }
+
+        // 2. Inject phase-continuous 18 Hz (-72 dBFS) Keep-Alive pilot tone when active and unmuted
+        if (_enableKeepAlive && !_volumeController.IsMuted)
+        {
+            double phaseStep = (2.0 * Math.PI * KeepAliveFrequencyHz) / sampleRate;
+            double phase = _keepAlivePhase;
+            int idx = 0;
+
+            for (int f = 0; f < frames; f++)
+            {
+                float pilot = (float)Math.Sin(phase) * KeepAliveAmplitude;
+                phase += phaseStep;
+                if (phase >= 2.0 * Math.PI)
+                {
+                    phase -= 2.0 * Math.PI;
+                }
+
+                for (int ch = 0; ch < _channels; ch++)
+                {
+                    buffer[idx++] += pilot;
+                }
+            }
+
+            _keepAlivePhase = phase;
         }
     }
 

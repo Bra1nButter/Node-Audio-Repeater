@@ -16,10 +16,6 @@ public enum NodeAlertState
 
 /// <summary>
 /// ViewModel projecting a single AudioNode from the Central State Store onto the Canvas and Table views.
-/// Split across:
-/// - NodeViewModel.cs (Core properties, dynamic X+1 pin synchronization & accurate pin offsets)
-/// - NodeViewModel.Devices.cs (Hardware device selection & list synchronization)
-/// - NodeViewModel.Diagnostics.cs (dB VU Meter, 5s Peak Hold, sticky CLIP indicator & Echo alerts)
 /// </summary>
 public sealed partial class NodeViewModel : ViewModelBase
 {
@@ -44,6 +40,7 @@ public sealed partial class NodeViewModel : ViewModelBase
     private bool _exclusiveMode;
     private QualityMode _qualityMode = QualityMode.AutoBestSource;
     private bool _enableLimiter = true;
+    private bool _enableKeepAlive;
     private bool _isSelected;
     private bool _isUpdatingFromStore;
 
@@ -60,6 +57,7 @@ public sealed partial class NodeViewModel : ViewModelBase
     public Action<NodeViewModel>? OnRestartRequested { get; set; }
 
     public RelayCommand ToggleMuteCommand { get; }
+    public RelayCommand ToggleKeepAliveCommand { get; }
     public RelayCommand ResetVolumeCommand { get; }
     public RelayCommand DuplicateNodeCommand { get; }
     public RelayCommand DisconnectNodeCommand { get; }
@@ -296,6 +294,21 @@ public sealed partial class NodeViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Repeater-only setting: continuously sends a sub-audible 18 Hz (-72 dBFS) tone
+    /// to prevent connected speakers from entering standby/sleep mode.
+    /// </summary>
+    public bool EnableKeepAlive
+    {
+        get => _enableKeepAlive;
+        set
+        {
+            if (!IsMixerNode) return;
+            if (SetProperty(ref _enableKeepAlive, value) && !_isUpdatingFromStore)
+                OnChanged?.Invoke();
+        }
+    }
+
     public bool IsSelected
     {
         get => _isSelected;
@@ -314,6 +327,7 @@ public sealed partial class NodeViewModel : ViewModelBase
         _y = double.IsNaN(y) || double.IsInfinity(y) ? 100 : y;
 
         ToggleMuteCommand = new RelayCommand(() => IsMuted = !IsMuted);
+        ToggleKeepAliveCommand = new RelayCommand(() => { if (IsMixerNode) EnableKeepAlive = !EnableKeepAlive; });
         ResetVolumeCommand = new RelayCommand(() => Volume = 1.0f);
         DuplicateNodeCommand = new RelayCommand(() => OnDuplicateRequested?.Invoke(this));
         DisconnectNodeCommand = new RelayCommand(() => OnDisconnectAllRequested?.Invoke(this));
@@ -375,6 +389,7 @@ public sealed partial class NodeViewModel : ViewModelBase
                     Channels = fmt.Channels;
                     QualityMode = mixerNode.QualityMode;
                     EnableLimiter = mixerNode.EnableSafetyLimiter;
+                    EnableKeepAlive = mixerNode.EnableKeepAlive;
                     break;
             }
 

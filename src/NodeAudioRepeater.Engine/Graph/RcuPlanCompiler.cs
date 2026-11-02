@@ -213,12 +213,17 @@ public sealed partial class RcuPlanCompiler
             volumeControllers[node.Id] = nodeVolume;
 
             IPeakLimiter? limiter = null;
-            if (node is AudioMixerNode mixer && mixer.EnableSafetyLimiter)
+            bool enableKeepAlive = false;
+            if (node is AudioMixerNode mixer)
             {
-                limiter = new SoftKneePeakLimiter(0.89f, isStereoLinked: true);
+                if (mixer.EnableSafetyLimiter)
+                {
+                    limiter = new SoftKneePeakLimiter(0.89f, isStereoLinked: true);
+                }
+                enableKeepAlive = mixer.EnableKeepAlive;
             }
 
-            var nodeVolStep = new VolumeStep(node.Name, nodeVolume, limiter, targetMixSlot, nodeChannels);
+            var nodeVolStep = new VolumeStep(node.Name, nodeVolume, limiter, targetMixSlot, nodeChannels, enableKeepAlive);
             nodeVolumeSteps[node.Id] = nodeVolStep;
             steps.Add(nodeVolStep);
 
