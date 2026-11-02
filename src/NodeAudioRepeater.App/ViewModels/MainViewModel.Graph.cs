@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
@@ -9,207 +11,188 @@ public sealed partial class MainViewModel
 {
     public void LoadDefaultTemplate()
     {
-        ClearGraph();
+        StopEngine();
 
         var capDev = AvailableCaptureDevices.FirstOrDefault();
         var renDev = AvailableRenderDevices.FirstOrDefault();
 
-        var inNode = new NodeViewModel("in-mic", capDev?.Name ?? "Микрофон / Вход", AudioNodeType.InputDevice, InputColumnX, 60)
+        var newGraph = new AudioRoutingGraphModel();
+
+        var inFormat = capDev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
+        var inConfig = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, inFormat.SampleRate, inFormat.BitDepth, inFormat.Channels);
+        var inNode = new InputDeviceNode(
+            "in-mic",
+            capDev?.Name ?? "Микрофон / Вход",
+            capDev?.Id ?? Guid.NewGuid().ToString(),
+            capDev?.Name ?? "Аудиовход WASAPI",
+            inFormat,
+            inConfig)
         {
-            DeviceId = capDev?.Id ?? Guid.NewGuid().ToString(),
-            DeviceDisplayName = capDev?.Name ?? "Аудиовход WASAPI",
-            BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = capDev?.DefaultFormat.SampleRate ?? 48000,
-            BitDepth = capDev?.DefaultFormat.BitDepth ?? 24,
-            Channels = capDev?.DefaultFormat.Channels ?? 2,
-            ExclusiveMode = _enableExclusiveModeByDefault,
+            PositionX = InputColumnX,
+            PositionY = 60,
+            Volume = 1.0f
+        };
+
+        var repeaterNode = new AudioMixerNode("repeater-main", "Узел-Повторитель 1", 2, AudioFormat.StandardStereo48k)
+        {
+            PositionX = MixerColumnX,
+            PositionY = 60,
             QualityMode = QualityMode.AutoBestSource,
+            EnableSafetyLimiter = true,
             Volume = 1.0f
         };
 
-        var repeaterNode = new NodeViewModel("repeater-main", "Узел-Повторитель 1", AudioNodeType.Mixer, MixerColumnX, 60)
+        var outFormat = renDev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
+        var outConfig = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, outFormat.SampleRate, outFormat.BitDepth, outFormat.Channels);
+        var outNode = new OutputDeviceNode(
+            "out-speakers",
+            renDev?.Name ?? "Динамики / Выход",
+            renDev?.Id ?? Guid.NewGuid().ToString(),
+            renDev?.Name ?? "Аудиовыход WASAPI",
+            outFormat,
+            outConfig)
         {
-            BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = 48000,
-            BitDepth = 32,
-            Channels = 2,
-            QualityMode = QualityMode.AutoBestSource,
-            EnableLimiter = true,
+            PositionX = OutputColumnX,
+            PositionY = 60,
             Volume = 1.0f
         };
 
-        var outNode = new NodeViewModel("out-speakers", renDev?.Name ?? "Динамики / Выход", AudioNodeType.OutputDevice, OutputColumnX, 60)
-        {
-            DeviceId = renDev?.Id ?? Guid.NewGuid().ToString(),
-            DeviceDisplayName = renDev?.Name ?? "Аудиовыход WASAPI",
-            BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = renDev?.DefaultFormat.SampleRate ?? 48000,
-            BitDepth = renDev?.DefaultFormat.BitDepth ?? 24,
-            Channels = renDev?.DefaultFormat.Channels ?? 2,
-            ExclusiveMode = _enableExclusiveModeByDefault,
-            QualityMode = QualityMode.Manual,
-            Volume = 1.0f
-        };
+        newGraph.AddNode(inNode);
+        newGraph.AddNode(repeaterNode);
+        newGraph.AddNode(outNode);
+        newGraph.Connect(inNode.Id, repeaterNode.Id);
+        newGraph.Connect(repeaterNode.Id, outNode.Id);
 
-        AddNodeInternal(inNode);
-        AddNodeInternal(repeaterNode);
-        AddNodeInternal(outNode);
+        _isAllSystemDevicesShown = false;
+        OnPropertyChanged(nameof(IsAllSystemDevicesShown));
+        OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
 
-        ConnectPins(inNode.OutputPins[0], repeaterNode.InputPins[0]);
-        ConnectPins(repeaterNode.OutputPins[0], outNode.InputPins[0]);
-
-        ResolveAutoQualityModes();
+        _stateStore.ReplaceGraph(newGraph);
         UpdateDefaultRouteSelections();
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
         StatusMessage = "Загружен стартовый шаблон маршрутизации: Вход -> Повторитель (AutoBest) -> Выход.";
     }
 
     public void AddInputNode()
     {
-        int count = Nodes.Count(n => n.NodeType == AudioNodeType.InputDevice) + 1;
+        int count = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.InputDevice) + 1;
         string id = $"in-{count}";
-        while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+        while (_stateStore.Graph.GetNode(id) != null)
             id = $"in-{++count}";
 
         var dev = AvailableCaptureDevices.ElementAtOrDefault(count - 1) ?? AvailableCaptureDevices.FirstOrDefault();
-        var node = new NodeViewModel(id, dev?.Name ?? $"Вход {count}", AudioNodeType.InputDevice, InputColumnX, 50 + ((count - 1) * VerticalNodeSpacing))
+        var fmt = dev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
+        var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
+
+        var domainNode = new InputDeviceNode(
+            id,
+            dev?.Name ?? $"Вход {count}",
+            dev?.Id ?? Guid.NewGuid().ToString(),
+            dev?.Name ?? "WASAPI Вход",
+            fmt,
+            cfg)
         {
-            DeviceId = dev?.Id ?? Guid.NewGuid().ToString(),
-            DeviceDisplayName = dev?.Name ?? "WASAPI Вход",
-            BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = dev?.DefaultFormat.SampleRate ?? 48000,
-            BitDepth = dev?.DefaultFormat.BitDepth ?? 24,
-            Channels = dev?.DefaultFormat.Channels ?? 2,
-            ExclusiveMode = _enableExclusiveModeByDefault
+            PositionX = InputColumnX,
+            PositionY = 50 + ((count - 1) * VerticalNodeSpacing)
         };
-        AddNodeInternal(node);
+
+        _stateStore.AddNode(domainNode);
         UpdateDefaultRouteSelections();
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
     }
 
     public void AddRepeaterNode()
     {
-        int count = Nodes.Count(n => n.NodeType == AudioNodeType.Mixer) + 1;
+        int count = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.Mixer) + 1;
         string id = $"repeater-{count}";
-        while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+        while (_stateStore.Graph.GetNode(id) != null)
             id = $"repeater-{++count}";
 
-        var node = new NodeViewModel(id, $"Повторитель {count}", AudioNodeType.Mixer, MixerColumnX, 50 + ((count - 1) * VerticalNodeSpacing))
+        var domainNode = new AudioMixerNode(id, $"Повторитель {count}", 2, AudioFormat.StandardStereo48k)
         {
-            BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = 48000,
-            BitDepth = 32,
-            Channels = 2,
+            PositionX = MixerColumnX,
+            PositionY = 50 + ((count - 1) * VerticalNodeSpacing),
             QualityMode = QualityMode.AutoBestSource,
-            EnableLimiter = true
+            EnableSafetyLimiter = true
         };
-        AddNodeInternal(node);
+
+        _stateStore.AddNode(domainNode);
         UpdateDefaultRouteSelections();
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
     }
 
     public void AddOutputNode()
     {
-        int count = Nodes.Count(n => n.NodeType == AudioNodeType.OutputDevice) + 1;
+        int count = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.OutputDevice) + 1;
         string id = $"out-{count}";
-        while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+        while (_stateStore.Graph.GetNode(id) != null)
             id = $"out-{++count}";
 
         var dev = AvailableRenderDevices.ElementAtOrDefault(count - 1) ?? AvailableRenderDevices.FirstOrDefault();
-        var node = new NodeViewModel(id, dev?.Name ?? $"Выход {count}", AudioNodeType.OutputDevice, OutputColumnX, 50 + ((count - 1) * VerticalNodeSpacing))
-        {
-            DeviceId = dev?.Id ?? Guid.NewGuid().ToString(),
-            DeviceDisplayName = dev?.Name ?? "WASAPI Выход",
-            BufferFrameSize = _masterBufferFrameSize,
-            SampleRate = dev?.DefaultFormat.SampleRate ?? 48000,
-            BitDepth = dev?.DefaultFormat.BitDepth ?? 24,
-            Channels = dev?.DefaultFormat.Channels ?? 2,
-            ExclusiveMode = _enableExclusiveModeByDefault
-        };
-        AddNodeInternal(node);
-        UpdateDefaultRouteSelections();
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
-    }
+        var fmt = dev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
+        var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
 
-    private void AddNodeInternal(NodeViewModel node)
-    {
-        node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
-        node.OnChanged = OnGraphModified;
-        node.OnDuplicateRequested = n => DuplicateNode(n);
-        node.OnDisconnectAllRequested = DisconnectAllNodeLinks;
-        node.OnDeleteRequested = RemoveNode;
-        node.OnRestartRequested = n => RestartNode(n);
-        Nodes.Add(node);
+        var domainNode = new OutputDeviceNode(
+            id,
+            dev?.Name ?? $"Выход {count}",
+            dev?.Id ?? Guid.NewGuid().ToString(),
+            dev?.Name ?? "WASAPI Выход",
+            fmt,
+            cfg)
+        {
+            PositionX = OutputColumnX,
+            PositionY = 50 + ((count - 1) * VerticalNodeSpacing)
+        };
+
+        _stateStore.AddNode(domainNode);
+        UpdateDefaultRouteSelections();
     }
 
     public NodeViewModel DuplicateNode(NodeViewModel source)
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        int suffix = Nodes.Count + 1;
+        int suffix = _stateStore.Graph.Nodes.Count + 1;
         string newId = $"{source.Id}-copy-{suffix}";
-        while (Nodes.Any(n => string.Equals(n.Id, newId, StringComparison.OrdinalIgnoreCase)))
+        while (_stateStore.Graph.GetNode(newId) != null)
         {
             newId = $"{source.Id}-copy-{++suffix}";
         }
 
-        var copy = new NodeViewModel(newId, $"{source.Name} (Копия)", source.NodeType, source.X + 40, source.Y + VerticalNodeSpacing)
-        {
-            DeviceId = source.DeviceId,
-            DeviceDisplayName = source.DeviceDisplayName,
-            SampleRate = source.SampleRate,
-            BitDepth = source.BitDepth,
-            Channels = source.Channels,
-            BufferFrameSize = source.BufferFrameSize,
-            ExclusiveMode = source.ExclusiveMode,
-            QualityMode = source.QualityMode,
-            EnableLimiter = source.EnableLimiter,
-            Volume = source.Volume,
-            IsMuted = source.IsMuted
-        };
-        copy.ResetDiagnostics();
+        var encoding = source.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
+        var fmt = new AudioFormat(source.SampleRate, source.BitDepth, source.Channels, encoding);
+        var cfg = new AudioStreamConfig(source.BufferFrameSize, source.ExclusiveMode, source.SampleRate, source.BitDepth, source.Channels);
 
-        AddNodeInternal(copy);
-        ResolveAutoQualityModes();
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
+        AudioNode copyDomain = source.NodeType switch
+        {
+            AudioNodeType.InputDevice => new InputDeviceNode(newId, $"{source.Name} (Копия)", source.DeviceId, source.DeviceDisplayName, fmt, cfg),
+            AudioNodeType.OutputDevice => new OutputDeviceNode(newId, $"{source.Name} (Копия)", source.DeviceId, source.DeviceDisplayName, fmt, cfg),
+            _ => new AudioMixerNode(newId, $"{source.Name} (Копия)", source.Channels, fmt)
+            {
+                QualityMode = source.QualityMode,
+                EnableSafetyLimiter = source.EnableLimiter
+            }
+        };
+
+        copyDomain.PositionX = source.X + 40;
+        copyDomain.PositionY = source.Y + VerticalNodeSpacing;
+        copyDomain.Volume = source.Volume;
+        copyDomain.IsMuted = source.IsMuted;
+
+        _stateStore.AddNode(copyDomain);
         StatusMessage = $"Создана копия узла '{source.Name}'.";
-        return copy;
+        return Nodes.First(n => string.Equals(n.Id, newId, StringComparison.OrdinalIgnoreCase));
     }
 
     public void DisconnectAllNodeLinks(NodeViewModel node)
     {
         ArgumentNullException.ThrowIfNull(node);
-
-        var attached = Connections
-            .Where(c => c.SourcePin.OwnerNode == node || c.TargetPin.OwnerNode == node)
-            .ToList();
-
-        foreach (var conn in attached)
-        {
-            Connections.Remove(conn);
-            RefreshPinConnectionState(conn.SourcePin);
-            RefreshPinConnectionState(conn.TargetPin);
-        }
-
-        OnPropertyChanged(nameof(ActiveRoutesCount));
-        OnGraphModified();
-        StatusMessage = $"Все связи узла '{node.Name}' отключены ({attached.Count}).";
+        int count = _stateStore.DisconnectAllNodeLinks(node.Id);
+        StatusMessage = $"Все связи узла '{node.Name}' отключены ({count}).";
     }
 
     public void RemoveConnection(ConnectionViewModel conn)
     {
         ArgumentNullException.ThrowIfNull(conn);
-        if (Connections.Remove(conn))
+        if (_stateStore.Disconnect(conn.Id))
         {
-            RefreshPinConnectionState(conn.SourcePin);
-            RefreshPinConnectionState(conn.TargetPin);
-            OnPropertyChanged(nameof(ActiveRoutesCount));
-            OnGraphModified();
             StatusMessage = "Соединение удалено.";
         }
     }
@@ -217,28 +200,12 @@ public sealed partial class MainViewModel
     public void RemoveNode(NodeViewModel node)
     {
         ArgumentNullException.ThrowIfNull(node);
-
-        var attached = Connections
-            .Where(c => c.SourcePin.OwnerNode == node || c.TargetPin.OwnerNode == node)
-            .ToList();
-
-        foreach (var conn in attached)
+        string name = node.Name;
+        if (_stateStore.RemoveNode(node.Id))
         {
-            Connections.Remove(conn);
-            RefreshPinConnectionState(conn.SourcePin);
-            RefreshPinConnectionState(conn.TargetPin);
+            UpdateDefaultRouteSelections();
+            StatusMessage = $"Узел '{name}' удален.";
         }
-
-        Nodes.Remove(node);
-        UpdateDefaultRouteSelections();
-        OnPropertyChanged(nameof(ActiveRoutesCount));
-        OnGraphModified();
-        StatusMessage = $"Узел '{node.Name}' удален.";
-    }
-
-    private void RefreshPinConnectionState(NodePinViewModel pin)
-    {
-        pin.IsConnected = Connections.Any(c => c.SourcePin == pin || c.TargetPin == pin);
     }
 
     public void AddRouteFromTable()
@@ -249,8 +216,8 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var outPin = SelectedNewRouteSource.OutputPins.FirstOrDefault();
-        var inPin = SelectedNewRouteTarget.InputPins.FirstOrDefault();
+        var outPin = SelectedNewRouteSource.OutputPins.LastOrDefault() ?? SelectedNewRouteSource.OutputPins.FirstOrDefault();
+        var inPin = SelectedNewRouteTarget.InputPins.LastOrDefault() ?? SelectedNewRouteTarget.InputPins.FirstOrDefault();
 
         if (outPin == null)
         {
@@ -297,23 +264,27 @@ public sealed partial class MainViewModel
 
         if (outPin.OwnerNode == inPin.OwnerNode) return false;
 
+        string srcId = outPin.OwnerNode.Id;
+        string tgtId = inPin.OwnerNode.Id;
+
         if (_autoCreateRepeaterOnDirectConnect &&
             outPin.OwnerNode.IsInputDevice &&
             inPin.OwnerNode.IsOutputDevice)
         {
-            var existingBridge = Nodes.FirstOrDefault(n =>
-                n.IsMixerNode &&
-                Connections.Any(c => c.SourcePin.OwnerNode == outPin.OwnerNode && c.TargetPin.OwnerNode == n) &&
-                Connections.Any(c => c.SourcePin.OwnerNode == n && c.TargetPin.OwnerNode == inPin.OwnerNode));
+            var existingBridge = _stateStore.Graph.Nodes
+                .OfType<AudioMixerNode>()
+                .FirstOrDefault(m =>
+                    _stateStore.Graph.GetIncomingLinks(m.Id).Any(l => string.Equals(l.SourceNodeId, srcId, StringComparison.OrdinalIgnoreCase)) &&
+                    _stateStore.Graph.GetOutgoingLinks(m.Id).Any(l => string.Equals(l.TargetNodeId, tgtId, StringComparison.OrdinalIgnoreCase)));
 
             if (existingBridge != null)
             {
                 return false;
             }
 
-            int repIndex = Nodes.Count(n => n.IsMixerNode) + 1;
+            int repIndex = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.Mixer) + 1;
             string repId = $"repeater-{repIndex}";
-            while (Nodes.Any(n => string.Equals(n.Id, repId, StringComparison.OrdinalIgnoreCase)))
+            while (_stateStore.Graph.GetNode(repId) != null)
             {
                 repId = $"repeater-{++repIndex}";
             }
@@ -321,17 +292,19 @@ public sealed partial class MainViewModel
             double midX = (outPin.OwnerNode.X + inPin.OwnerNode.X) * 0.5;
             double midY = (outPin.OwnerNode.Y + inPin.OwnerNode.Y) * 0.5;
 
-            var blockingUnconnected = Nodes.FirstOrDefault(n =>
-                n.IsMixerNode &&
-                !Connections.Any(c => c.SourcePin.OwnerNode == n || c.TargetPin.OwnerNode == n) &&
-                Math.Abs(n.X - midX) < 220 && Math.Abs(n.Y - midY) < 260);
+            var blockingUnconnected = _stateStore.Graph.Nodes
+                .OfType<AudioMixerNode>()
+                .FirstOrDefault(n =>
+                    !_stateStore.Graph.GetIncomingLinks(n.Id).Any() &&
+                    !_stateStore.Graph.GetOutgoingLinks(n.Id).Any() &&
+                    Math.Abs(n.PositionX - midX) < 240 && Math.Abs(n.PositionY - midY) < 280);
 
             if (blockingUnconnected != null)
             {
-                blockingUnconnected.Y += VerticalNodeSpacing;
+                blockingUnconnected.PositionY += VerticalNodeSpacing;
             }
 
-            while (Nodes.Any(n => Math.Abs(n.X - midX) < 220 && Math.Abs(n.Y - midY) < 260))
+            while (_stateStore.Graph.Nodes.Any(n => Math.Abs(n.PositionX - midX) < 240 && Math.Abs(n.PositionY - midY) < 280))
             {
                 midY += VerticalNodeSpacing;
             }
@@ -340,175 +313,282 @@ public sealed partial class MainViewModel
             _isSyncing = true;
             try
             {
-                var autoRepeater = new NodeViewModel(repId, $"Повторитель {repIndex}", AudioNodeType.Mixer, midX, midY)
+                var autoRepeater = new AudioMixerNode(repId, $"Повторитель {repIndex}", 2, AudioFormat.StandardStereo48k)
                 {
-                    BufferFrameSize = _masterBufferFrameSize,
-                    SampleRate = outPin.OwnerNode.SampleRate,
-                    BitDepth = Math.Max(outPin.OwnerNode.BitDepth, inPin.OwnerNode.BitDepth),
-                    Channels = Math.Max(outPin.OwnerNode.Channels, inPin.OwnerNode.Channels),
+                    PositionX = midX,
+                    PositionY = midY,
                     QualityMode = QualityMode.AutoBestSource,
-                    EnableLimiter = true,
+                    EnableSafetyLimiter = true,
                     Volume = 1.0f
                 };
 
-                AddNodeInternal(autoRepeater);
-
-                string id1 = $"link-{outPin.OwnerNode.Id}-{autoRepeater.Id}";
-                var conn1 = new ConnectionViewModel(id1, outPin, autoRepeater.InputPins[0])
-                {
-                    OnChanged = OnGraphModified
-                };
-                Connections.Add(conn1);
-
-                string id2 = $"link-{autoRepeater.Id}-{inPin.OwnerNode.Id}";
-                var conn2 = new ConnectionViewModel(id2, autoRepeater.OutputPins[0], inPin)
-                {
-                    OnChanged = OnGraphModified
-                };
-                Connections.Add(conn2);
+                _stateStore.Graph.AddNode(autoRepeater);
+                _stateStore.Graph.Connect(srcId, autoRepeater.Id);
+                _stateStore.Graph.Connect(autoRepeater.Id, tgtId);
+                _stateStore.RecalculateGraphState();
             }
             finally
             {
                 _isSyncing = prevSync;
             }
 
-            ResolveAutoQualityModes();
-            OnPropertyChanged(nameof(ActiveRoutesCount));
-            OnGraphModified();
+            SyncProjectionsFromStore();
+            ApplyGraphToEngine();
             StatusMessage = $"Автоматически создан узел-повторитель для связи '{outPin.OwnerNode.Name}' -> '{inPin.OwnerNode.Name}'.";
             return true;
         }
 
-        if (Connections.Any(c => c.SourcePin.OwnerNode == outPin.OwnerNode && c.TargetPin.OwnerNode == inPin.OwnerNode))
+        if (!_stateStore.Graph.CanConnect(srcId, tgtId, out _))
             return false;
 
-        var testGraph = BuildCoreGraphModel();
-        if (!testGraph.CanConnect(outPin.OwnerNode.Id, inPin.OwnerNode.Id, out _))
-            return false;
-
-        string id = $"link-{outPin.OwnerNode.Id}-{inPin.OwnerNode.Id}";
-        var connection = new ConnectionViewModel(id, outPin, inPin)
+        try
         {
-            OnChanged = OnGraphModified
-        };
-
-        Connections.Add(connection);
-        ResolveAutoQualityModes();
-        OnPropertyChanged(nameof(ActiveRoutesCount));
-        OnGraphModified();
-        return true;
+            _stateStore.Connect(srcId, outPin.PinId, tgtId, inPin.PinId);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void DeleteSelected()
     {
-        var selectedNodes = Nodes.Where(n => n.IsSelected).ToList();
-        var selectedConnections = Connections.Where(c => c.IsSelected).ToList();
+        var selectedLinks = Connections.Where(c => c.IsSelected).Select(c => c.Id).ToList();
+        var selectedNodeIds = Nodes.Where(n => n.IsSelected).Select(n => n.Id).ToList();
 
-        foreach (var conn in selectedConnections)
+        bool prevSync = _isSyncing;
+        _isSyncing = true;
+        try
         {
-            Connections.Remove(conn);
-            RefreshPinConnectionState(conn.SourcePin);
-            RefreshPinConnectionState(conn.TargetPin);
-        }
-
-        foreach (var node in selectedNodes)
-        {
-            var attachedConns = Connections.Where(c => c.SourcePin.OwnerNode == node || c.TargetPin.OwnerNode == node).ToList();
-            foreach (var conn in attachedConns)
+            foreach (string linkId in selectedLinks)
             {
-                Connections.Remove(conn);
-                RefreshPinConnectionState(conn.SourcePin);
-                RefreshPinConnectionState(conn.TargetPin);
+                _stateStore.Graph.Disconnect(linkId);
             }
-            Nodes.Remove(node);
+            foreach (string nodeId in selectedNodeIds)
+            {
+                _stateStore.Graph.RemoveNode(nodeId);
+            }
+            _stateStore.RecalculateGraphState();
+        }
+        finally
+        {
+            _isSyncing = prevSync;
         }
 
+        SyncProjectionsFromStore();
         UpdateDefaultRouteSelections();
-        OnPropertyChanged(nameof(ActiveRoutesCount));
-        OnGraphModified();
+        ApplyGraphToEngine();
     }
 
     public void ClearGraph()
     {
         StopEngine();
-        Connections.Clear();
-        Nodes.Clear();
-        RouteRows.Clear();
         PendingConnectionSource = null;
         _isAllSystemDevicesShown = false;
         OnPropertyChanged(nameof(IsAllSystemDevicesShown));
         OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
+        _stateStore.Clear();
         UpdateDefaultRouteSelections();
-        OnPropertyChanged(nameof(ActiveRoutesCount));
-        OnGraphModified();
     }
 
-    private void OnGraphModified()
+    private void PushNodeViewModelToStore(NodeViewModel n, bool notify = true)
     {
-        if (_isSyncing || _isInteractiveDragging) return;
-        ResolveAutoQualityModes();
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
+        _stateStore.UpdateNodeFromViewModel(
+            n.Id,
+            n.Name,
+            n.X,
+            n.Y,
+            n.Volume,
+            n.IsMuted,
+            n.SampleRate,
+            n.BitDepth,
+            n.Channels,
+            n.BufferFrameSize,
+            n.ExclusiveMode,
+            n.DeviceId,
+            n.DeviceDisplayName,
+            n.QualityMode,
+            n.EnableLimiter,
+            notify);
+    }
+
+    /// <summary>
+    /// Non-destructively reconciles all UI projections (Nodes, Connections, RouteRows, DslText)
+    /// from the Central State Store (_stateStore.Graph).
+    /// </summary>
+    public void SyncProjectionsFromStore()
+    {
+        if (_isSyncing) return;
+        _isSyncing = true;
+        try
+        {
+            var graph = _stateStore.Graph;
+            var domainNodes = graph.Nodes;
+            var domainLinks = graph.Links;
+            var domainNodeIds = new HashSet<string>(domainNodes.Select(n => n.Id), StringComparer.OrdinalIgnoreCase);
+
+            // 1. Reconcile NodeViewModels
+            for (int i = Nodes.Count - 1; i >= 0; i--)
+            {
+                if (!domainNodeIds.Contains(Nodes[i].Id))
+                {
+                    Nodes.RemoveAt(i);
+                }
+            }
+
+            foreach (var dn in domainNodes)
+            {
+                var incoming = graph.GetIncomingLinks(dn.Id).ToList();
+                var outgoing = graph.GetOutgoingLinks(dn.Id).ToList();
+
+                var vm = Nodes.FirstOrDefault(n => string.Equals(n.Id, dn.Id, StringComparison.OrdinalIgnoreCase));
+                if (vm == null)
+                {
+                    vm = new NodeViewModel(dn.Id, dn.Name, dn.NodeType, dn.PositionX, dn.PositionY)
+                    {
+                        BufferFrameSize = _masterBufferFrameSize
+                    };
+                    vm.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
+                    NodeViewModel capturedVm = vm;
+                    vm.OnChanged = () => OnNodeViewModelMutated(capturedVm);
+                    vm.OnDuplicateRequested = n => DuplicateNode(n);
+                    vm.OnDisconnectAllRequested = DisconnectAllNodeLinks;
+                    vm.OnDeleteRequested = RemoveNode;
+                    vm.OnRestartRequested = n => RestartNode(n);
+                    vm.SyncFromDomain(dn, incoming, outgoing);
+                    Nodes.Add(vm);
+                }
+                else
+                {
+                    vm.SyncFromDomain(dn, incoming, outgoing);
+                }
+            }
+
+            // 2. Reconcile ConnectionViewModels (Canvas Wires)
+            var domainLinkIds = new HashSet<string>(domainLinks.Select(l => l.Id), StringComparer.OrdinalIgnoreCase);
+            for (int i = Connections.Count - 1; i >= 0; i--)
+            {
+                if (!domainLinkIds.Contains(Connections[i].Id))
+                {
+                    Connections[i].DetachPinListeners();
+                    Connections.RemoveAt(i);
+                }
+            }
+
+            foreach (var link in domainLinks)
+            {
+                var srcVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, link.SourceNodeId, StringComparison.OrdinalIgnoreCase));
+                var tgtVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, link.TargetNodeId, StringComparison.OrdinalIgnoreCase));
+                if (srcVm == null || tgtVm == null) continue;
+
+                var srcPin = srcVm.OutputPins.FirstOrDefault(p => string.Equals(p.PinId, link.SourcePortId, StringComparison.OrdinalIgnoreCase))
+                             ?? srcVm.OutputPins.FirstOrDefault();
+                var tgtPin = tgtVm.InputPins.FirstOrDefault(p => string.Equals(p.PinId, link.TargetPortId, StringComparison.OrdinalIgnoreCase))
+                             ?? tgtVm.InputPins.FirstOrDefault();
+
+                if (srcPin == null || tgtPin == null) continue;
+
+                var connVm = Connections.FirstOrDefault(c => string.Equals(c.Id, link.Id, StringComparison.OrdinalIgnoreCase));
+                if (connVm == null)
+                {
+                    connVm = new ConnectionViewModel(link.Id, srcPin, tgtPin);
+                    connVm.SyncFromDomain(link.Volume, link.IsMuted, srcPin, tgtPin);
+                    ConnectionViewModel capturedConn = connVm;
+                    connVm.OnChanged = () => _stateStore.UpdateLinkParameters(capturedConn.Id, capturedConn.Volume, capturedConn.IsMuted);
+                    Connections.Add(connVm);
+                }
+                else
+                {
+                    connVm.SyncFromDomain(link.Volume, link.IsMuted, srcPin, tgtPin);
+                }
+            }
+
+            // 3. Reconcile RouteRowViewModels (Table Studio) in-place without destroying rows
+            for (int i = RouteRows.Count - 1; i >= 0; i--)
+            {
+                if (!domainLinkIds.Contains(RouteRows[i].ConnectionId))
+                {
+                    RouteRows.RemoveAt(i);
+                }
+            }
+
+            foreach (var link in domainLinks)
+            {
+                var srcVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, link.SourceNodeId, StringComparison.OrdinalIgnoreCase));
+                var tgtVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, link.TargetNodeId, StringComparison.OrdinalIgnoreCase));
+                if (srcVm == null || tgtVm == null) continue;
+
+                var row = RouteRows.FirstOrDefault(r => string.Equals(r.ConnectionId, link.Id, StringComparison.OrdinalIgnoreCase));
+                if (row == null)
+                {
+                    row = new RouteRowViewModel(link.Id, srcVm.Id, srcVm.Name, tgtVm.Id, tgtVm.Name);
+                    RouteRowViewModel capturedRow = row;
+                    row.OnChanged = () => _stateStore.UpdateLinkParameters(capturedRow.ConnectionId, capturedRow.Volume, capturedRow.IsMuted);
+                    row.OnDeleteRequested = r => _stateStore.Disconnect(r.ConnectionId);
+                    row.SyncFromDomain(
+                        srcVm.Name,
+                        tgtVm.Name,
+                        link.Volume,
+                        link.IsMuted,
+                        tgtVm.SampleRate,
+                        tgtVm.BitDepth,
+                        tgtVm.Channels,
+                        tgtVm.BufferFrameSize,
+                        tgtVm.NodeType,
+                        tgtVm.QualityMode);
+                    RouteRows.Add(row);
+                }
+                else
+                {
+                    row.SyncFromDomain(
+                        srcVm.Name,
+                        tgtVm.Name,
+                        link.Volume,
+                        link.IsMuted,
+                        tgtVm.SampleRate,
+                        tgtVm.BitDepth,
+                        tgtVm.Channels,
+                        tgtVm.BufferFrameSize,
+                        tgtVm.NodeType,
+                        tgtVm.QualityMode);
+                }
+            }
+
+            // 4. Reconcile DSL Script Text
+            var positions = Nodes.ToDictionary(n => n.Id, n => (n.X, n.Y), StringComparer.OrdinalIgnoreCase);
+            DslText = _dslService.FormatGraphToDsl(graph, positions);
+            _hasUnappliedDslEdits = false;
+            DslErrorMessage = null;
+
+            OnPropertyChanged(nameof(ActiveRoutesCount));
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+
+    private void OnNodeViewModelMutated(NodeViewModel node)
+    {
+        if (_isSyncing) return;
+        if (_isInteractiveDragging)
+        {
+            var domainNode = _stateStore.Graph.GetNode(node.Id);
+            if (domainNode != null)
+            {
+                domainNode.PositionX = node.X;
+                domainNode.PositionY = node.Y;
+            }
+            return;
+        }
+
+        PushNodeViewModelToStore(node, notify: true);
     }
 
     public AudioRoutingGraphModel BuildCoreGraphModel()
     {
-        ResolveAutoQualityModes();
-
-        var graph = new AudioRoutingGraphModel();
-
-        foreach (var n in Nodes)
-        {
-            var encoding = n.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
-            var format = new AudioFormat(n.SampleRate, n.BitDepth, n.Channels, encoding);
-            var streamConfig = new AudioStreamConfig(n.BufferFrameSize, n.ExclusiveMode, n.SampleRate, n.BitDepth, n.Channels);
-            string adapterName = string.IsNullOrWhiteSpace(n.DeviceDisplayName) ? n.Name : n.DeviceDisplayName;
-
-            AudioNode coreNode;
-            if (n.NodeType == AudioNodeType.InputDevice)
-            {
-                coreNode = new InputDeviceNode(n.Id, n.Name, n.DeviceId, adapterName, format, streamConfig)
-                {
-                    QualityMode = n.QualityMode
-                };
-            }
-            else if (n.NodeType == AudioNodeType.OutputDevice)
-            {
-                coreNode = new OutputDeviceNode(n.Id, n.Name, n.DeviceId, adapterName, format, streamConfig)
-                {
-                    QualityMode = n.QualityMode
-                };
-            }
-            else
-            {
-                coreNode = new AudioMixerNode(n.Id, n.Name, n.Channels, format)
-                {
-                    QualityMode = n.QualityMode,
-                    EnableSafetyLimiter = n.EnableLimiter
-                };
-            }
-
-            coreNode.PositionX = n.X;
-            coreNode.PositionY = n.Y;
-            coreNode.Volume = n.Volume;
-            coreNode.IsMuted = n.IsMuted;
-
-            graph.AddNode(coreNode);
-        }
-
-        foreach (var conn in Connections)
-        {
-            try
-            {
-                var link = graph.Connect(conn.SourcePin.OwnerNode.Id, conn.TargetPin.OwnerNode.Id);
-                link.Volume = conn.Volume;
-                link.IsMuted = conn.IsMuted;
-            }
-            catch
-            {
-            }
-        }
-
-        return graph;
+        _stateStore.RecalculateGraphState();
+        return _stateStore.Graph;
     }
 }

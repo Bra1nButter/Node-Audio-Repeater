@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
@@ -13,17 +15,20 @@ public enum NodeAlertState
 }
 
 /// <summary>
-/// ViewModel for a single audio node card / table row.
+/// ViewModel projecting a single AudioNode from the Central State Store onto the Canvas and Table views.
 /// Split across:
-/// - NodeViewModel.cs (Core properties, format controls, pins & layout)
+/// - NodeViewModel.cs (Core properties, dynamic X+1 pin synchronization & accurate pin offsets)
 /// - NodeViewModel.Devices.cs (Hardware device selection & list synchronization)
-/// - NodeViewModel.Diagnostics.cs (Echo alert state machine, errors & 5s XRun decay timer)
+/// - NodeViewModel.Diagnostics.cs (dB VU Meter, 5s Peak Hold, sticky CLIP indicator & Echo alerts)
 /// </summary>
 public sealed partial class NodeViewModel : ViewModelBase
 {
-    public const double PeakMeterTrackWidth = 240.0;
+    public const double NodeCardWidth = 292.0;
+    public const double PeakMeterTrackWidth = 268.0;
+    public const double MinMeterDb = -48.0;
     public const double MinimapScale = 0.08;
     public const double XrunWarningDurationSeconds = 5.0;
+    public const double PeakHoldDurationSeconds = 5.0;
 
     private string _id;
     private string _name;
@@ -37,10 +42,10 @@ public sealed partial class NodeViewModel : ViewModelBase
     private int _channels = 2;
     private int _bufferFrameSize = 128;
     private bool _exclusiveMode;
-    private QualityMode _qualityMode = QualityMode.Manual;
-    private bool _enableLimiter;
-    private float _peakLevel;
+    private QualityMode _qualityMode = QualityMode.AutoBestSource;
+    private bool _enableLimiter = true;
     private bool _isSelected;
+    private bool _isUpdatingFromStore;
 
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
@@ -72,7 +77,7 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _name;
         set
         {
-            if (SetProperty(ref _name, value))
+            if (SetProperty(ref _name, value) && !_isUpdatingFromStore)
                 OnChanged?.Invoke();
         }
     }
@@ -117,7 +122,8 @@ public sealed partial class NodeViewModel : ViewModelBase
             {
                 UpdatePinPositions();
                 OnPropertyChanged(nameof(MinimapX));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -132,15 +138,16 @@ public sealed partial class NodeViewModel : ViewModelBase
             {
                 UpdatePinPositions();
                 OnPropertyChanged(nameof(MinimapY));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
 
     public double MinimapX => _x * MinimapScale;
     public double MinimapY => _y * MinimapScale;
-    public double MinimapWidth => 260.0 * MinimapScale;
-    public double MinimapHeight => 170.0 * MinimapScale;
+    public double MinimapWidth => NodeCardWidth * MinimapScale;
+    public double MinimapHeight => 185.0 * MinimapScale;
 
     public float Volume
     {
@@ -153,7 +160,8 @@ public sealed partial class NodeViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(VolumePercentText));
                 OnPropertyChanged(nameof(VolumeDecibelsText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -169,7 +177,8 @@ public sealed partial class NodeViewModel : ViewModelBase
             if (SetProperty(ref _isMuted, value))
             {
                 OnPropertyChanged(nameof(MuteButtonText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -181,13 +190,14 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _sampleRate;
         set
         {
-            if (_hasError) ClearError();
+            if (_hasError && !_isUpdatingFromStore) ClearError();
             int valid = value > 0 ? value : 48000;
             if (SetProperty(ref _sampleRate, valid))
             {
                 OnPropertyChanged(nameof(LatencyMsText));
                 OnPropertyChanged(nameof(FormatSummaryText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -197,12 +207,13 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _bitDepth;
         set
         {
-            if (_hasError) ClearError();
+            if (_hasError && !_isUpdatingFromStore) ClearError();
             int valid = (value is 16 or 24 or 32) ? value : 32;
             if (SetProperty(ref _bitDepth, valid))
             {
                 OnPropertyChanged(nameof(FormatSummaryText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -212,13 +223,14 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _channels;
         set
         {
-            if (_hasError) ClearError();
+            if (_hasError && !_isUpdatingFromStore) ClearError();
             int valid = Math.Clamp(value, 1, 32);
             if (SetProperty(ref _channels, valid))
             {
                 OnPropertyChanged(nameof(ChannelsText));
                 OnPropertyChanged(nameof(FormatSummaryText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -239,12 +251,13 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _bufferFrameSize;
         set
         {
-            if (_hasError) ClearError();
+            if (_hasError && !_isUpdatingFromStore) ClearError();
             int valid = Math.Clamp(value, 16, 8192);
             if (SetProperty(ref _bufferFrameSize, valid))
             {
                 OnPropertyChanged(nameof(LatencyMsText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -254,20 +267,21 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _exclusiveMode;
         set
         {
-            if (_hasError) ClearError();
-            if (SetProperty(ref _exclusiveMode, value))
+            if (_hasError && !_isUpdatingFromStore) ClearError();
+            if (SetProperty(ref _exclusiveMode, value) && !_isUpdatingFromStore)
                 OnChanged?.Invoke();
         }
     }
 
-    public string LatencyMsText => _sampleRate > 0 ? $"{((double)_bufferFrameSize / _sampleRate * 1000.0):0.0} ms" : "2.7 ms";
+    public string LatencyMsText => _sampleRate > 0 ? $"{((double)_bufferFrameSize / _sampleRate * 1000.0):0.0} мс" : "2.7 мс";
 
     public QualityMode QualityMode
     {
         get => _qualityMode;
         set
         {
-            if (SetProperty(ref _qualityMode, value))
+            if (!IsMixerNode) return;
+            if (SetProperty(ref _qualityMode, value) && !_isUpdatingFromStore)
                 OnChanged?.Invoke();
         }
     }
@@ -277,47 +291,8 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _enableLimiter;
         set
         {
-            if (SetProperty(ref _enableLimiter, value))
+            if (SetProperty(ref _enableLimiter, value) && !_isUpdatingFromStore)
                 OnChanged?.Invoke();
-        }
-    }
-
-    public float PeakLevel
-    {
-        get => _peakLevel;
-        set
-        {
-            float safeValue = (float.IsNaN(value) || float.IsNegativeInfinity(value) || value < 0f)
-                ? 0f
-                : (float.IsPositiveInfinity(value) ? 1.5f : value);
-
-            if (SetProperty(ref _peakLevel, safeValue))
-            {
-                OnPropertyChanged(nameof(PeakLevelWidth));
-                OnPropertyChanged(nameof(PeakLevelWidthPercent));
-            }
-        }
-    }
-
-    public double PeakLevelWidth
-    {
-        get
-        {
-            double level = (double.IsNaN(_peakLevel) || double.IsInfinity(_peakLevel))
-                ? 0.0
-                : Math.Clamp((double)_peakLevel, 0.0, 1.0);
-            return level * PeakMeterTrackWidth;
-        }
-    }
-
-    public double PeakLevelWidthPercent
-    {
-        get
-        {
-            double level = (double.IsNaN(_peakLevel) || double.IsInfinity(_peakLevel))
-                ? 0.0
-                : Math.Clamp((double)_peakLevel, 0.0, 1.0);
-            return level * 100.0;
         }
     }
 
@@ -349,11 +324,116 @@ public sealed partial class NodeViewModel : ViewModelBase
         AvailableCaptureDevices.CollectionChanged += OnAvailableCaptureDevicesCollectionChanged;
         AvailableRenderDevices.CollectionChanged += OnAvailableRenderDevicesCollectionChanged;
 
-        InitializePins();
+        InitializeDefaultPins();
         UpdatePinPositions();
     }
 
-    private void InitializePins()
+    public void SyncFromDomain(
+        AudioNode domainNode,
+        IReadOnlyList<RouteLink> incomingLinks,
+        IReadOnlyList<RouteLink> outgoingLinks)
+    {
+        ArgumentNullException.ThrowIfNull(domainNode);
+
+        _isUpdatingFromStore = true;
+        try
+        {
+            Name = domainNode.Name;
+            X = domainNode.PositionX;
+            Y = domainNode.PositionY;
+            Volume = domainNode.Volume;
+            IsMuted = domainNode.IsMuted;
+
+            switch (domainNode)
+            {
+                case InputDeviceNode inNode:
+                    DeviceId = inNode.DeviceId;
+                    if (!string.IsNullOrWhiteSpace(inNode.AdapterName))
+                        DeviceDisplayName = inNode.AdapterName;
+                    SampleRate = inNode.DeviceFormat.SampleRate;
+                    BitDepth = inNode.DeviceFormat.BitDepth;
+                    Channels = inNode.DeviceFormat.Channels;
+                    BufferFrameSize = inNode.StreamConfig.BufferFrameSize;
+                    ExclusiveMode = inNode.StreamConfig.ExclusiveMode;
+                    break;
+
+                case OutputDeviceNode outNode:
+                    DeviceId = outNode.DeviceId;
+                    if (!string.IsNullOrWhiteSpace(outNode.AdapterName))
+                        DeviceDisplayName = outNode.AdapterName;
+                    SampleRate = outNode.DeviceFormat.SampleRate;
+                    BitDepth = outNode.DeviceFormat.BitDepth;
+                    Channels = outNode.DeviceFormat.Channels;
+                    BufferFrameSize = outNode.StreamConfig.BufferFrameSize;
+                    ExclusiveMode = outNode.StreamConfig.ExclusiveMode;
+                    break;
+
+                case AudioMixerNode mixerNode:
+                    var fmt = mixerNode.BusFormat ?? AudioFormat.StandardStereo48k;
+                    SampleRate = fmt.SampleRate;
+                    BitDepth = fmt.BitDepth;
+                    Channels = fmt.Channels;
+                    QualityMode = mixerNode.QualityMode;
+                    EnableLimiter = mixerNode.EnableSafetyLimiter;
+                    break;
+            }
+
+            ReconcilePins(InputPins, domainNode.InputPins, isInput: true, incomingLinks.Select(l => l.TargetPortId));
+            ReconcilePins(OutputPins, domainNode.OutputPins, isInput: false, outgoingLinks.Select(l => l.SourcePortId));
+            UpdatePinPositions();
+        }
+        finally
+        {
+            _isUpdatingFromStore = false;
+        }
+    }
+
+    private void ReconcilePins(
+        ObservableCollection<NodePinViewModel> targetCollection,
+        IReadOnlyList<AudioPin> domainPins,
+        bool isInput,
+        IEnumerable<string> connectedPinIds)
+    {
+        var connectedSet = new HashSet<string>(connectedPinIds, StringComparer.OrdinalIgnoreCase);
+        var domainIds = new HashSet<string>(domainPins.Select(p => p.Id), StringComparer.OrdinalIgnoreCase);
+
+        for (int i = targetCollection.Count - 1; i >= 0; i--)
+        {
+            if (!domainIds.Contains(targetCollection[i].PinId))
+            {
+                targetCollection.RemoveAt(i);
+            }
+        }
+
+        for (int i = 0; i < domainPins.Count; i++)
+        {
+            var dp = domainPins[i];
+            var existing = targetCollection.FirstOrDefault(p => string.Equals(p.PinId, dp.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing == null)
+            {
+                existing = new NodePinViewModel(this, dp.Id, dp.Name, isInput)
+                {
+                    IsConnected = connectedSet.Contains(dp.Id)
+                };
+                if (i <= targetCollection.Count)
+                    targetCollection.Insert(i, existing);
+                else
+                    targetCollection.Add(existing);
+            }
+            else
+            {
+                existing.Name = dp.Name;
+                existing.IsConnected = connectedSet.Contains(dp.Id);
+                int currentIdx = targetCollection.IndexOf(existing);
+                if (currentIdx != i && i < targetCollection.Count)
+                {
+                    targetCollection.Move(currentIdx, i);
+                }
+            }
+        }
+    }
+
+    private void InitializeDefaultPins()
     {
         InputPins.Clear();
         OutputPins.Clear();
@@ -361,39 +441,36 @@ public sealed partial class NodeViewModel : ViewModelBase
         switch (_nodeType)
         {
             case AudioNodeType.InputDevice:
-                OutputPins.Add(new NodePinViewModel(this, "out-main", "Out", isInput: false));
+                OutputPins.Add(new NodePinViewModel(this, "out-0", "Выход", isInput: false));
                 break;
 
             case AudioNodeType.OutputDevice:
-                InputPins.Add(new NodePinViewModel(this, "in-main", "In", isInput: true));
+                InputPins.Add(new NodePinViewModel(this, "in-0", "Вход", isInput: true));
                 break;
 
             case AudioNodeType.Mixer:
             default:
-                InputPins.Add(new NodePinViewModel(this, "in-1", "In A", isInput: true));
-                InputPins.Add(new NodePinViewModel(this, "in-2", "In B", isInput: true));
-                OutputPins.Add(new NodePinViewModel(this, "out-1", "Out A", isInput: false));
-                OutputPins.Add(new NodePinViewModel(this, "out-2", "Out B", isInput: false));
+                InputPins.Add(new NodePinViewModel(this, "in-1", "Вход 1", isInput: true));
+                OutputPins.Add(new NodePinViewModel(this, "out-1", "Выход 1", isInput: false));
                 break;
         }
     }
 
     public void UpdatePinPositions()
     {
-        const double nodeWidth = 260.0;
-        const double headerHeight = 44.0;
+        const double fallbackPinsStartTop = 114.0;
         const double pinRowHeight = 24.0;
+        const double leftPinCenterOffset = 18.0;
+        const double rightPinCenterOffset = NodeCardWidth - 18.0;
 
         for (int i = 0; i < InputPins.Count; i++)
         {
-            InputPins[i].X = _x;
-            InputPins[i].Y = _y + headerHeight + (i * pinRowHeight) + 12;
+            InputPins[i].SetFallbackRelativeOffset(leftPinCenterOffset, fallbackPinsStartTop + (i * pinRowHeight));
         }
 
         for (int i = 0; i < OutputPins.Count; i++)
         {
-            OutputPins[i].X = _x + nodeWidth;
-            OutputPins[i].Y = _y + headerHeight + (i * pinRowHeight) + 12;
+            OutputPins[i].SetFallbackRelativeOffset(rightPinCenterOffset, fallbackPinsStartTop + (i * pinRowHeight));
         }
     }
 }

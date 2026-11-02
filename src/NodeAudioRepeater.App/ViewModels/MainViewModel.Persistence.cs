@@ -41,57 +41,7 @@ public sealed partial class MainViewModel
 
     public void SyncGraphToDslAndTable()
     {
-        if (_isSyncing) return;
-        _isSyncing = true;
-        try
-        {
-            var graph = BuildCoreGraphModel();
-            var positions = Nodes.ToDictionary(n => n.Id, n => (n.X, n.Y), StringComparer.OrdinalIgnoreCase);
-            DslText = _dslService.FormatGraphToDsl(graph, positions);
-            _hasUnappliedDslEdits = false;
-            DslErrorMessage = null;
-
-            RouteRows.Clear();
-            foreach (var conn in Connections)
-            {
-                RouteRowViewModel row = null!;
-                row = new RouteRowViewModel(
-                    conn.Id,
-                    conn.SourcePin.OwnerNode.Id,
-                    conn.SourcePin.OwnerNode.Name,
-                    conn.TargetPin.OwnerNode.Id,
-                    conn.TargetPin.OwnerNode.Name)
-                {
-                    Volume = conn.Volume,
-                    IsMuted = conn.IsMuted,
-                    SampleRate = conn.TargetPin.OwnerNode.SampleRate,
-                    BitDepth = conn.TargetPin.OwnerNode.BitDepth,
-                    Channels = conn.TargetPin.OwnerNode.Channels,
-                    BufferFrames = conn.TargetPin.OwnerNode.BufferFrameSize,
-                    QualityMode = conn.TargetPin.OwnerNode.QualityMode,
-                    OnChanged = () =>
-                    {
-                        conn.Volume = row.Volume;
-                        conn.IsMuted = row.IsMuted;
-                        OnGraphModified();
-                    },
-                    OnDeleteRequested = (r) =>
-                    {
-                        Connections.Remove(conn);
-                        RefreshPinConnectionState(conn.SourcePin);
-                        RefreshPinConnectionState(conn.TargetPin);
-                        RouteRows.Remove(r);
-                        OnPropertyChanged(nameof(ActiveRoutesCount));
-                        OnGraphModified();
-                    }
-                };
-                RouteRows.Add(row);
-            }
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
+        SyncProjectionsFromStore();
     }
 
     public void ApplyDslText()
@@ -106,89 +56,19 @@ public sealed partial class MainViewModel
 
         DslErrorMessage = null;
         _hasUnappliedDslEdits = false;
-        _isSyncing = true;
-        try
+
+        foreach (var node in result.Graph.Nodes)
         {
-            Connections.Clear();
-            Nodes.Clear();
-            RouteRows.Clear();
-
-            foreach (var node in result.Graph.Nodes)
+            if (result.NodePositions.TryGetValue(node.Id, out var pos))
             {
-                if (!result.NodePositions.TryGetValue(node.Id, out var pos))
-                {
-                    pos = (100, 100);
-                }
-
-                var vm = new NodeViewModel(node.Id, node.Name, node.NodeType, pos.X, pos.Y)
-                {
-                    Volume = node.Volume,
-                    IsMuted = node.IsMuted
-                };
-
-                if (node is InputDeviceNode inDevice)
-                {
-                    vm.DeviceId = inDevice.DeviceId;
-                    vm.DeviceDisplayName = inDevice.Name;
-                    vm.SampleRate = inDevice.DeviceFormat.SampleRate;
-                    vm.BitDepth = inDevice.DeviceFormat.BitDepth;
-                    vm.Channels = inDevice.DeviceFormat.Channels;
-                    vm.BufferFrameSize = inDevice.StreamConfig.BufferFrameSize;
-                    vm.ExclusiveMode = inDevice.StreamConfig.ExclusiveMode;
-                    vm.QualityMode = inDevice.QualityMode;
-                }
-                else if (node is OutputDeviceNode outDevice)
-                {
-                    vm.DeviceId = outDevice.DeviceId;
-                    vm.DeviceDisplayName = outDevice.Name;
-                    vm.SampleRate = outDevice.DeviceFormat.SampleRate;
-                    vm.BitDepth = outDevice.DeviceFormat.BitDepth;
-                    vm.Channels = outDevice.DeviceFormat.Channels;
-                    vm.BufferFrameSize = outDevice.StreamConfig.BufferFrameSize;
-                    vm.ExclusiveMode = outDevice.StreamConfig.ExclusiveMode;
-                    vm.QualityMode = outDevice.QualityMode;
-                }
-                else if (node is AudioMixerNode mixer)
-                {
-                    vm.SampleRate = mixer.BusFormat?.SampleRate ?? 48000;
-                    vm.BitDepth = mixer.BusFormat?.BitDepth ?? 32;
-                    vm.Channels = mixer.BusFormat?.Channels ?? 2;
-                    vm.QualityMode = mixer.QualityMode;
-                    vm.EnableLimiter = mixer.EnableSafetyLimiter;
-                }
-
-                AddNodeInternal(vm);
+                node.PositionX = pos.X;
+                node.PositionY = pos.Y;
             }
-
-            foreach (var link in result.Graph.Links)
-            {
-                var srcNode = Nodes.FirstOrDefault(n => n.Id.Equals(link.SourceNodeId, StringComparison.OrdinalIgnoreCase));
-                var tgtNode = Nodes.FirstOrDefault(n => n.Id.Equals(link.TargetNodeId, StringComparison.OrdinalIgnoreCase));
-
-                if (srcNode != null && tgtNode != null && srcNode.OutputPins.Count > 0 && tgtNode.InputPins.Count > 0)
-                {
-                    var conn = new ConnectionViewModel(link.Id, srcNode.OutputPins[0], tgtNode.InputPins[0])
-                    {
-                        Volume = link.Volume,
-                        IsMuted = link.IsMuted,
-                        OnChanged = OnGraphModified
-                    };
-                    Connections.Add(conn);
-                }
-            }
-
-            ResolveAutoQualityModes();
-            UpdateDefaultRouteSelections();
-            OnPropertyChanged(nameof(ActiveRoutesCount));
-            StatusMessage = "Карта маршрутизации успешно обновлена из строки DSL.";
-        }
-        finally
-        {
-            _isSyncing = false;
         }
 
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
+        _stateStore.ReplaceGraph(result.Graph);
+        UpdateDefaultRouteSelections();
+        StatusMessage = "Карта маршрутизации и таблица успешно обновлены из строки DSL.";
     }
 
     public string ExportPresetToJson(string presetName = "MyPreset")
@@ -282,113 +162,39 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(MasterBufferFrameSize));
         UpdateLatencyDisplay();
 
-        _isSyncing = true;
-        try
+        foreach (var node in graph.Nodes)
         {
-            Connections.Clear();
-            Nodes.Clear();
-            RouteRows.Clear();
+            var resolution = report.DeviceResolutions?.Resolutions
+                .FirstOrDefault(r => string.Equals(r.NodeId, node.Id, StringComparison.OrdinalIgnoreCase));
 
-            foreach (var node in graph.Nodes)
+            if (node is InputDeviceNode inDev)
             {
-                var vm = new NodeViewModel(node.Id, node.Name, node.NodeType, node.PositionX, node.PositionY)
+                if (resolution?.MatchedDevice != null)
                 {
-                    Volume = node.Volume,
-                    IsMuted = node.IsMuted
-                };
-
-                var resolution = report.DeviceResolutions?.Resolutions
-                    .FirstOrDefault(r => string.Equals(r.NodeId, node.Id, StringComparison.OrdinalIgnoreCase));
-
-                if (node is InputDeviceNode inDev)
-                {
-                    vm.SampleRate = inDev.DeviceFormat.SampleRate;
-                    vm.BitDepth = inDev.DeviceFormat.BitDepth;
-                    vm.Channels = inDev.DeviceFormat.Channels;
-                    vm.BufferFrameSize = inDev.StreamConfig.BufferFrameSize;
-                    vm.ExclusiveMode = inDev.StreamConfig.ExclusiveMode;
-                    vm.QualityMode = inDev.QualityMode;
-
-                    if (resolution?.MatchedDevice != null)
-                    {
-                        vm.DeviceId = resolution.MatchedDevice.Id;
-                        vm.DeviceDisplayName = resolution.MatchedDevice.Name;
-                    }
-                    else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
-                    {
-                        vm.DeviceId = inDev.DeviceId;
-                        vm.DeviceDisplayName = $"{inDev.Name} (Отключено)";
-                    }
-                    else
-                    {
-                        vm.DeviceId = inDev.DeviceId;
-                        vm.DeviceDisplayName = inDev.Name;
-                    }
+                    inDev.DeviceId = resolution.MatchedDevice.Id;
+                    inDev.AdapterName = resolution.MatchedDevice.Name;
                 }
-                else if (node is OutputDeviceNode outDev)
+                else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
                 {
-                    vm.SampleRate = outDev.DeviceFormat.SampleRate;
-                    vm.BitDepth = outDev.DeviceFormat.BitDepth;
-                    vm.Channels = outDev.DeviceFormat.Channels;
-                    vm.BufferFrameSize = outDev.StreamConfig.BufferFrameSize;
-                    vm.ExclusiveMode = outDev.StreamConfig.ExclusiveMode;
-                    vm.QualityMode = outDev.QualityMode;
-
-                    if (resolution?.MatchedDevice != null)
-                    {
-                        vm.DeviceId = resolution.MatchedDevice.Id;
-                        vm.DeviceDisplayName = resolution.MatchedDevice.Name;
-                    }
-                    else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
-                    {
-                        vm.DeviceId = outDev.DeviceId;
-                        vm.DeviceDisplayName = $"{outDev.Name} (Отключено)";
-                    }
-                    else
-                    {
-                        vm.DeviceId = outDev.DeviceId;
-                        vm.DeviceDisplayName = outDev.Name;
-                    }
-                }
-                else if (node is AudioMixerNode mixer)
-                {
-                    vm.SampleRate = mixer.BusFormat?.SampleRate ?? 48000;
-                    vm.BitDepth = mixer.BusFormat?.BitDepth ?? 32;
-                    vm.Channels = mixer.BusFormat?.Channels ?? 2;
-                    vm.QualityMode = mixer.QualityMode;
-                    vm.EnableLimiter = mixer.EnableSafetyLimiter;
-                }
-
-                AddNodeInternal(vm);
-            }
-
-            foreach (var link in graph.Links)
-            {
-                var src = Nodes.FirstOrDefault(n => n.Id.Equals(link.SourceNodeId, StringComparison.OrdinalIgnoreCase));
-                var tgt = Nodes.FirstOrDefault(n => n.Id.Equals(link.TargetNodeId, StringComparison.OrdinalIgnoreCase));
-                if (src != null && tgt != null && src.OutputPins.Count > 0 && tgt.InputPins.Count > 0)
-                {
-                    var conn = new ConnectionViewModel(link.Id, src.OutputPins[0], tgt.InputPins[0])
-                    {
-                        Volume = link.Volume,
-                        IsMuted = link.IsMuted,
-                        OnChanged = OnGraphModified
-                    };
-                    Connections.Add(conn);
+                    inDev.AdapterName = $"{inDev.Name} (Отключено)";
                 }
             }
-
-            ResolveAutoQualityModes();
-            UpdateDefaultRouteSelections();
-            OnPropertyChanged(nameof(ActiveRoutesCount));
+            else if (node is OutputDeviceNode outDev)
+            {
+                if (resolution?.MatchedDevice != null)
+                {
+                    outDev.DeviceId = resolution.MatchedDevice.Id;
+                    outDev.AdapterName = resolution.MatchedDevice.Name;
+                }
+                else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
+                {
+                    outDev.AdapterName = $"{outDev.Name} (Отключено)";
+                }
+            }
         }
-        finally
-        {
-            _isSyncing = false;
-        }
 
-        SyncGraphToDslAndTable();
-        ApplyGraphToEngine();
+        _stateStore.ReplaceGraph(graph);
+        UpdateDefaultRouteSelections();
         StatusMessage = report.DeviceResolutions?.HasMissingDevices == true
             ? $"Пресет загружен (недоступных устройств: {report.DeviceResolutions.MissingDeviceCount})."
             : "Пресет успешно загружен.";

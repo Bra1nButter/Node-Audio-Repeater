@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.App.ViewModels;
-using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Mocks;
 using NodeAudioRepeater.Core.Models;
@@ -50,37 +49,51 @@ public sealed class AudioEngineAndViewModelTests
     }
 
     [Fact]
-    public void RcuPlanCompiler_HonorsAutoBestAndAutoWorstQualityModeEvenWithBusFormatSet()
+    public void RepeaterNode_DynamicallyMaintainsOccupiedPlusOneFreePins()
     {
         var graph = new AudioRoutingGraphModel();
-        var fmt44 = AudioFormat.Canonical(44100, 2);
-        var fmt96 = AudioFormat.Canonical(96000, 2);
+        var fmt = AudioFormat.StandardStereo48k;
+        var cfg = AudioStreamConfig.Standard(48000, 2);
 
-        var in1 = new InputDeviceNode("in1", "In 44k", "dev1", "In 44k", fmt44, AudioStreamConfig.Standard(44100, 2));
-        var in2 = new InputDeviceNode("in2", "In 96k", "dev2", "In 96k", fmt96, AudioStreamConfig.Standard(96000, 2));
-        var mixer = new AudioMixerNode("mix", "Repeater", 2, AudioFormat.Canonical(48000, 2))
-        {
-            QualityMode = QualityMode.AutoBestSource
-        };
-        var outNode = new OutputDeviceNode("out1", "Out", "devOut", "Out", fmt96, AudioStreamConfig.Standard(96000, 2));
+        var in1 = new InputDeviceNode("in1", "Mic 1", "d1", "Mic 1", fmt, cfg);
+        var in2 = new InputDeviceNode("in2", "Mic 2", "d2", "Mic 2", fmt, cfg);
+        var mixer = new AudioMixerNode("rep", "Repeater", 2, fmt);
+        var out1 = new OutputDeviceNode("out1", "Spk 1", "d3", "Spk 1", fmt, cfg);
+        var out2 = new OutputDeviceNode("out2", "Spk 2", "d4", "Spk 2", fmt, cfg);
 
         graph.AddNode(in1);
         graph.AddNode(in2);
         graph.AddNode(mixer);
-        graph.AddNode(outNode);
+        graph.AddNode(out1);
+        graph.AddNode(out2);
 
-        graph.Connect("in1", "mix");
-        var link96ToMix = graph.Connect("in2", "mix");
-        graph.Connect("mix", "out1");
+        // Initially: 0 occupied + 1 free input, 0 occupied + 1 free output
+        Assert.Single(mixer.InputPins);
+        Assert.Single(mixer.OutputPins);
 
-        var compiler = new RcuPlanCompiler();
-        using var plan = compiler.Compile(graph, 128);
+        var linkIn1 = graph.Connect("in1", "rep");
+        // Now: 1 occupied + 1 free input = 2 input pins
+        Assert.Equal(2, mixer.InputPins.Count);
+        Assert.Single(mixer.OutputPins);
 
-        Assert.False(plan.TryGetResampler(link96ToMix.Id, out _));
+        var linkIn2 = graph.Connect("in2", "rep");
+        // Now: 2 occupied + 1 free input = 3 input pins
+        Assert.Equal(3, mixer.InputPins.Count);
+
+        var linkOut1 = graph.Connect("rep", "out1");
+        var linkOut2 = graph.Connect("rep", "out2");
+        // Now: 2 occupied + 1 free output = 3 output pins
+        Assert.Equal(3, mixer.OutputPins.Count);
+
+        // Disconnect 1 input and 1 output -> shrinks back to (1 occupied + 1 free) = 2 pins
+        graph.Disconnect(linkIn1.Id);
+        graph.Disconnect(linkOut1.Id);
+        Assert.Equal(2, mixer.InputPins.Count);
+        Assert.Equal(2, mixer.OutputPins.Count);
     }
 
     [Fact]
-    public void MainViewModel_ToggleSystemDevices_And_NodeDiagnosticsWorkCorrectly()
+    public void SingleSourceOfTruth_SynchronizesGraphTableAndDslAndMeterHoldAndClip()
     {
         string tempSettings = Path.Combine(Path.GetTempPath(), $"nar_test_{Guid.NewGuid():N}.json");
         try
@@ -90,27 +103,42 @@ public sealed class AudioEngineAndViewModelTests
             var settingsService = new AppSettingsService(tempSettings);
             using var vm = new MainViewModel(audioService, new StringDslService(), settingsService);
 
-            Assert.False(vm.IsAllSystemDevicesShown);
-            vm.ToggleAllSystemDevices();
-            Assert.True(vm.IsAllSystemDevicesShown);
-            Assert.True(vm.Nodes.Count >= 4);
+            // Default template has: in-mic -> repeater-main -> out-speakers
+            var repeater = vm.Nodes.Single(n => n.IsMixerNode);
+            Assert.Equal(2, repeater.InputPins.Count);  // 1 connected + 1 free
+            Assert.Equal(2, repeater.OutputPins.Count); // 1 connected + 1 free
 
-            vm.ToggleAllSystemDevices();
-            Assert.False(vm.IsAllSystemDevicesShown);
-            Assert.All(vm.Nodes, n => Assert.Contains(vm.Connections, c => c.SourcePin.OwnerNode == n || c.TargetPin.OwnerNode == n));
+            // Table RouteRow mutation updates Central Store and ConnectionViewModel in-place
+            var routeRow = vm.RouteRows.First();
+            var connVm = vm.Connections.First(c => c.Id == routeRow.ConnectionId);
+            routeRow.Volume = 1.5f;
+            Assert.Equal(1.5f, connVm.Volume, 3);
+            Assert.Equal(1.5f, vm.StateStore.Graph.GetLink(routeRow.ConnectionId)!.Volume, 3);
 
-            var targetNode = vm.Nodes.First();
+            // dB VU Meter, 5-second Local Maximum (Peak Hold), and sticky CLIP
             var t0 = DateTimeOffset.UtcNow;
-            targetNode.UpdateXrunState(2, 1, t0);
-            Assert.Equal(NodeAlertState.XrunWarning, targetNode.AlertState);
+            repeater.UpdatePeakLevel(0.5f, t0); // ~ -6.02 dB
+            Assert.InRange(repeater.PeakDecibels, -6.1, -6.0);
+            Assert.False(repeater.IsClipping);
+            Assert.Equal(0.5f, repeater.PeakHoldLevel, 3);
 
-            targetNode.UpdateXrunState(2, 1, t0.AddSeconds(5.1));
-            Assert.Equal(NodeAlertState.None, targetNode.AlertState);
+            // Drop level to 0.1f at t0 + 3s -> Peak Hold stays at 0.5f (< 5 seconds)
+            repeater.UpdatePeakLevel(0.1f, t0.AddSeconds(3.0));
+            Assert.Equal(0.5f, repeater.PeakHoldLevel, 3);
 
-            targetNode.SetError("WASAPI Error");
-            Assert.Equal(NodeAlertState.Error, targetNode.AlertState);
-            vm.RestartNode(targetNode);
-            Assert.Equal(NodeAlertState.None, targetNode.AlertState);
+            // At t0 + 5.1s -> Peak Hold updates to current 0.1f
+            repeater.UpdatePeakLevel(0.1f, t0.AddSeconds(5.1));
+            Assert.Equal(0.1f, repeater.PeakHoldLevel, 3);
+
+            // Trigger Clipping (>= 1.0f / 0 dBFS) -> Sticky until reset/restart
+            repeater.UpdatePeakLevel(1.05f, t0.AddSeconds(6.0));
+            Assert.True(repeater.IsClipping);
+            repeater.UpdatePeakLevel(0.0f, t0.AddSeconds(15.0));
+            Assert.True(repeater.IsClipping); // Still sticky!
+
+            // Reset XRun/Clip counters clears sticky CLIP
+            vm.ResetXrunCountersCommand.Execute(null);
+            Assert.False(repeater.IsClipping);
         }
         finally
         {

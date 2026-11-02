@@ -3,7 +3,6 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows.Threading;
 using NodeAudioRepeater.App.Services;
-using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Models;
 using NodeAudioRepeater.Core.Serialization;
 using NodeAudioRepeater.Core.Serialization.Devices;
@@ -17,14 +16,9 @@ public enum AppViewMode
 }
 
 /// <summary>
-/// Primary ViewModel for Node Audio Repeater.
-/// Split across modular partial files:
-/// - MainViewModel.cs (Core state, properties, commands & lifecycle)
-/// - MainViewModel.Graph.cs (Node & connection CRUD operations & core graph construction)
-/// - MainViewModel.Layout.cs (System devices toggle, auto-layout & quality mode resolution)
-/// - MainViewModel.Viewport.cs (Canvas zoom, pan & minimap navigation)
-/// - MainViewModel.Persistence.cs (DSL script sync, JSON presets & application settings)
-/// - MainViewModel.Engine.cs (Audio engine playback, telemetry & hotplug device events)
+/// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
+/// Both the Node Graph Canvas (Nodes, Connections) and the String/Table Studio (RouteRows, DslText)
+/// are reactive projections of _stateStore.Graph.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -39,14 +33,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public const double InputColumnX = 60.0;
     public const double MixerColumnX = 480.0;
     public const double OutputColumnX = 900.0;
-    public const double VerticalNodeSpacing = 310.0;
+    public const double VerticalNodeSpacing = 330.0;
 
+    private readonly AudioRoutingStateStore _stateStore = new();
     private readonly DesktopAudioService _audioService;
     private readonly bool _ownsAudioService;
     private readonly StringDslService _dslService;
     private readonly PresetManager _presetManager;
     private readonly AppSettingsService _settingsService;
-    private readonly QualityModeResolver _qualityModeResolver = new();
     private readonly DispatcherTimer _meterTimer;
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
@@ -86,6 +80,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
 
+    public AudioRoutingStateStore StateStore => _stateStore;
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<RouteRowViewModel> RouteRows { get; } = [];
@@ -269,14 +264,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                     foreach (var n in Nodes)
                     {
                         n.BufferFrameSize = clamped;
+                        PushNodeViewModelToStore(n, notify: false);
                     }
+                    _stateStore.RecalculateGraphState();
                 }
                 finally
                 {
                     _isSyncing = false;
                 }
+                SyncProjectionsFromStore();
                 UpdateLatencyDisplay();
-                SyncGraphToDslAndTable();
                 ApplyGraphToEngine();
                 SaveAppSettings();
             }
@@ -339,7 +336,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     public bool HasDslError => !string.IsNullOrEmpty(_dslErrorMessage);
 
-    public int ActiveRoutesCount => Connections.Count;
+    public int ActiveRoutesCount => _stateStore.Graph.Links.Count;
 
     public NodePinViewModel? PendingConnectionSource
     {
@@ -383,6 +380,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         _dslService = dslService ?? new StringDslService();
         _settingsService = settingsService ?? new AppSettingsService();
         _presetManager = new PresetManager(_audioService.DeviceEnumerator);
+
+        _stateStore.StateChanged += (_, _) =>
+        {
+            if (!_isSyncing && !_isInteractiveDragging)
+            {
+                SyncProjectionsFromStore();
+                ApplyGraphToEngine();
+            }
+        };
 
         TogglePlaybackCommand = new RelayCommand(TogglePlayback);
         StartCommand = new RelayCommand(StartEngine);
@@ -433,7 +439,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             }
             Underruns = 0;
             Overruns = 0;
-            StatusMessage = "Счетчики переполнений и опустошений сброшены.";
+            StatusMessage = "Счетчики XRun и индикаторы клиппинга сброшены.";
         });
 
         LoadAppSettings();

@@ -180,7 +180,15 @@ public sealed partial class MainViewModel
         {
             foreach (var n in Nodes)
             {
-                if (n.PeakLevel > 0f) n.PeakLevel = 0f;
+                if (n.PeakLevel > 0f)
+                {
+                    n.UpdatePeakLevel(0f, now);
+                }
+                else if (n.PeakHoldLevel > 0f && n.PeakHoldTimestamp.HasValue &&
+                         (now - n.PeakHoldTimestamp.Value).TotalSeconds >= NodeViewModel.PeakHoldDurationSeconds)
+                {
+                    n.UpdatePeakLevel(0f, now);
+                }
             }
             return;
         }
@@ -193,14 +201,11 @@ public sealed partial class MainViewModel
         foreach (var n in Nodes)
         {
             float peak = _audioService.GetPeakLevel(n.Id);
-            if (peak < n.PeakLevel)
-            {
-                n.PeakLevel = Math.Max(0f, n.PeakLevel - 0.05f);
-            }
-            else
-            {
-                n.PeakLevel = peak;
-            }
+            float smoothedPeak = peak < n.PeakLevel
+                ? Math.Max(0f, n.PeakLevel - 0.05f)
+                : peak;
+
+            n.UpdatePeakLevel(smoothedPeak, now);
 
             string? err = _audioService.GetNodeError(n.Id);
             if (!string.IsNullOrWhiteSpace(err))

@@ -25,16 +25,7 @@ public sealed partial class RcuPlanCompiler
                     break;
 
                 case OutputDeviceNode outNode:
-                    var incomingOutSources = graph.GetIncomingLinks(outNode.Id)
-                        .Select(l => resolvedNodeFormats.GetValueOrDefault(l.SourceNodeId))
-                        .Where(f => f != null)
-                        .Cast<AudioFormat>()
-                        .ToList();
-
-                    resolvedNodeFormats[node.Id] = _qualityResolver.Resolve(
-                        outNode.QualityMode,
-                        incomingOutSources,
-                        outNode.DeviceFormat);
+                    resolvedNodeFormats[node.Id] = outNode.DeviceFormat;
                     break;
 
                 case AudioMixerNode mixerNode:

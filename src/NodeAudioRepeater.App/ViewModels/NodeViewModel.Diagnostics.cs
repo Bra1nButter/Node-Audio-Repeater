@@ -4,12 +4,128 @@ namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed partial class NodeViewModel
 {
+    private float _peakLevel;
+    private float _peakHoldLevel;
+    private DateTimeOffset? _peakHoldTimestamp;
+    private bool _isClipping;
+
     private bool _hasError;
     private string? _errorMessage;
     private bool _hasXrunWarning;
     private long _nodeUnderruns;
     private long _nodeOverruns;
     private long _lastObservedTotalXruns;
+
+    public float PeakLevel
+    {
+        get => _peakLevel;
+        set => UpdatePeakLevel(value, DateTimeOffset.UtcNow);
+    }
+
+    public float PeakHoldLevel => _peakHoldLevel;
+    public DateTimeOffset? PeakHoldTimestamp => _peakHoldTimestamp;
+
+    /// <summary>
+    /// Sticky clipping flag (lights up when PeakLevel >= 1.0f / 0 dBFS).
+    /// Remains true until counters are reset, or the node/engine is restarted.
+    /// </summary>
+    public bool IsClipping
+    {
+        get => _isClipping;
+        private set => SetProperty(ref _isClipping, value);
+    }
+
+    public double PeakDecibels => LinearToDecibels(_peakLevel);
+    public double PeakHoldDecibels => LinearToDecibels(_peakHoldLevel);
+
+    public string PeakDbText => _peakLevel <= 0.0001f ? "-∞ dB" : $"{PeakDecibels:+0.0;-0.0;0.0} dB";
+    public string PeakHoldDbText => _peakHoldLevel <= 0.0001f ? "Пик: -∞ dB" : $"Пик: {PeakHoldDecibels:+0.0;-0.0;0.0} dB";
+
+    public double PeakLevelWidth => DecibelsToNormalizedMeterRatio(PeakDecibels) * PeakMeterTrackWidth;
+    public double PeakLevelWidthPercent => DecibelsToNormalizedMeterRatio(PeakDecibels) * 100.0;
+
+    public double PeakHoldOffset => Math.Clamp((DecibelsToNormalizedMeterRatio(PeakHoldDecibels) * PeakMeterTrackWidth) - 1.5, 0.0, PeakMeterTrackWidth - 2.0);
+    public bool ShowPeakHoldMarker => _peakHoldLevel > 0.003981f; // > -48 dB
+
+    public void UpdatePeakLevel(float rawLevel, DateTimeOffset now)
+    {
+        float safeValue = (float.IsNaN(rawLevel) || float.IsNegativeInfinity(rawLevel) || rawLevel < 0f)
+            ? 0f
+            : (float.IsPositiveInfinity(rawLevel) ? 1.5f : rawLevel);
+
+        if (safeValue >= 1.0f)
+        {
+            IsClipping = true;
+        }
+
+        bool holdChanged = false;
+        if (safeValue >= _peakHoldLevel && safeValue > 0f)
+        {
+            _peakHoldLevel = safeValue;
+            _peakHoldTimestamp = now;
+            holdChanged = true;
+        }
+        else if (_peakHoldTimestamp.HasValue && (now - _peakHoldTimestamp.Value).TotalSeconds >= PeakHoldDurationSeconds)
+        {
+            if (_peakHoldLevel != safeValue)
+            {
+                _peakHoldLevel = safeValue;
+                _peakHoldTimestamp = safeValue > 0f ? now : null;
+                holdChanged = true;
+            }
+        }
+
+        bool levelChanged = SetProperty(ref _peakLevel, safeValue, nameof(PeakLevel));
+        if (levelChanged)
+        {
+            OnPropertyChanged(nameof(PeakDecibels));
+            OnPropertyChanged(nameof(PeakDbText));
+            OnPropertyChanged(nameof(PeakLevelWidth));
+            OnPropertyChanged(nameof(PeakLevelWidthPercent));
+        }
+
+        if (holdChanged)
+        {
+            OnPropertyChanged(nameof(PeakHoldLevel));
+            OnPropertyChanged(nameof(PeakHoldDecibels));
+            OnPropertyChanged(nameof(PeakHoldDbText));
+            OnPropertyChanged(nameof(PeakHoldOffset));
+            OnPropertyChanged(nameof(ShowPeakHoldMarker));
+        }
+    }
+
+    public void ResetPeakAndClip()
+    {
+        _peakHoldLevel = 0f;
+        _peakHoldTimestamp = null;
+        IsClipping = false;
+        SetProperty(ref _peakLevel, 0f, nameof(PeakLevel));
+        OnPropertyChanged(nameof(PeakDecibels));
+        OnPropertyChanged(nameof(PeakDbText));
+        OnPropertyChanged(nameof(PeakLevelWidth));
+        OnPropertyChanged(nameof(PeakLevelWidthPercent));
+        OnPropertyChanged(nameof(PeakHoldLevel));
+        OnPropertyChanged(nameof(PeakHoldDecibels));
+        OnPropertyChanged(nameof(PeakHoldDbText));
+        OnPropertyChanged(nameof(PeakHoldOffset));
+        OnPropertyChanged(nameof(ShowPeakHoldMarker));
+    }
+
+    private static double LinearToDecibels(float linear)
+    {
+        if (linear <= 0.00001f || float.IsNaN(linear))
+            return -96.0;
+        return 20.0 * Math.Log10(linear);
+    }
+
+    private static double DecibelsToNormalizedMeterRatio(double db)
+    {
+        if (double.IsNaN(db) || db <= MinMeterDb)
+            return 0.0;
+        if (db >= 0.0)
+            return 1.0;
+        return (db - MinMeterDb) / (-MinMeterDb);
+    }
 
     public bool HasError => _hasError;
     public string? ErrorMessage => _errorMessage;
@@ -115,6 +231,7 @@ public sealed partial class NodeViewModel
         _lastObservedTotalXruns = 0;
         SetProperty(ref _nodeUnderruns, 0, nameof(NodeUnderruns));
         SetProperty(ref _nodeOverruns, 0, nameof(NodeOverruns));
+        ResetPeakAndClip();
         ClearXrunWarning();
         ClearError();
     }

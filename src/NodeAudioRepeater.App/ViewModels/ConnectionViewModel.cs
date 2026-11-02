@@ -6,6 +6,8 @@ namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed class ConnectionViewModel : ViewModelBase
 {
+    private NodePinViewModel _sourcePin;
+    private NodePinViewModel _targetPin;
     private double _x1;
     private double _y1;
     private double _x2;
@@ -13,10 +15,21 @@ public sealed class ConnectionViewModel : ViewModelBase
     private float _volume = 1.0f;
     private bool _isMuted;
     private bool _isSelected;
+    private bool _isUpdatingFromStore;
 
     public string Id { get; }
-    public NodePinViewModel SourcePin { get; }
-    public NodePinViewModel TargetPin { get; }
+
+    public NodePinViewModel SourcePin
+    {
+        get => _sourcePin;
+        private set => _sourcePin = value;
+    }
+
+    public NodePinViewModel TargetPin
+    {
+        get => _targetPin;
+        private set => _targetPin = value;
+    }
 
     public Action? OnChanged { get; set; }
 
@@ -54,7 +67,8 @@ public sealed class ConnectionViewModel : ViewModelBase
             if (SetProperty(ref _volume, clamped))
             {
                 OnPropertyChanged(nameof(VolumePercentText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -67,7 +81,10 @@ public sealed class ConnectionViewModel : ViewModelBase
         set
         {
             if (SetProperty(ref _isMuted, value))
-                OnChanged?.Invoke();
+            {
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
+            }
         }
     }
 
@@ -108,20 +125,64 @@ public sealed class ConnectionViewModel : ViewModelBase
     public ConnectionViewModel(string id, NodePinViewModel sourcePin, NodePinViewModel targetPin)
     {
         Id = id ?? Guid.NewGuid().ToString();
-        SourcePin = sourcePin ?? throw new ArgumentNullException(nameof(sourcePin));
-        TargetPin = targetPin ?? throw new ArgumentNullException(nameof(targetPin));
+        _sourcePin = sourcePin ?? throw new ArgumentNullException(nameof(sourcePin));
+        _targetPin = targetPin ?? throw new ArgumentNullException(nameof(targetPin));
 
-        SourcePin.IsConnected = true;
-        TargetPin.IsConnected = true;
+        _sourcePin.IsConnected = true;
+        _targetPin.IsConnected = true;
+        _sourcePin.OnPositionChanged += UpdatePositions;
+        _targetPin.OnPositionChanged += UpdatePositions;
 
         UpdatePositions();
     }
 
+    public void RebindPins(NodePinViewModel newSourcePin, NodePinViewModel newTargetPin)
+    {
+        if (!ReferenceEquals(_sourcePin, newSourcePin))
+        {
+            _sourcePin.OnPositionChanged -= UpdatePositions;
+            _sourcePin = newSourcePin;
+            _sourcePin.IsConnected = true;
+            _sourcePin.OnPositionChanged += UpdatePositions;
+        }
+
+        if (!ReferenceEquals(_targetPin, newTargetPin))
+        {
+            _targetPin.OnPositionChanged -= UpdatePositions;
+            _targetPin = newTargetPin;
+            _targetPin.IsConnected = true;
+            _targetPin.OnPositionChanged += UpdatePositions;
+        }
+
+        UpdatePositions();
+    }
+
+    public void SyncFromDomain(float volume, bool isMuted, NodePinViewModel sourcePin, NodePinViewModel targetPin)
+    {
+        _isUpdatingFromStore = true;
+        try
+        {
+            RebindPins(sourcePin, targetPin);
+            Volume = volume;
+            IsMuted = isMuted;
+        }
+        finally
+        {
+            _isUpdatingFromStore = false;
+        }
+    }
+
+    public void DetachPinListeners()
+    {
+        _sourcePin.OnPositionChanged -= UpdatePositions;
+        _targetPin.OnPositionChanged -= UpdatePositions;
+    }
+
     public void UpdatePositions()
     {
-        X1 = SourcePin.X;
-        Y1 = SourcePin.Y;
-        X2 = TargetPin.X;
-        Y2 = TargetPin.Y;
+        X1 = _sourcePin.X;
+        Y1 = _sourcePin.Y;
+        X2 = _targetPin.X;
+        Y2 = _targetPin.Y;
     }
 }

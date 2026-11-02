@@ -1,4 +1,5 @@
 using System;
+using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.App.ViewModels;
@@ -15,7 +16,9 @@ public sealed class RouteRowViewModel : ViewModelBase
     private int _bitDepth = 32;
     private int _channels = 2;
     private int _bufferFrames = 128;
-    private QualityMode _qualityMode = QualityMode.Manual;
+    private AudioNodeType _targetNodeType = AudioNodeType.Mixer;
+    private QualityMode _qualityMode = QualityMode.AutoBestSource;
+    private bool _isUpdatingFromStore;
 
     public string ConnectionId { get; }
     public Action? OnChanged { get; set; }
@@ -56,7 +59,8 @@ public sealed class RouteRowViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(VolumePercentText));
                 OnPropertyChanged(nameof(StatusText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -71,7 +75,8 @@ public sealed class RouteRowViewModel : ViewModelBase
             if (SetProperty(ref _isMuted, value))
             {
                 OnPropertyChanged(nameof(StatusText));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }
@@ -125,6 +130,16 @@ public sealed class RouteRowViewModel : ViewModelBase
 
     public string LatencyText => $"{((double)_bufferFrames / Math.Max(1, _sampleRate) * 1000.0):0.0} ms ({_bufferFrames}f)";
 
+    public AudioNodeType TargetNodeType
+    {
+        get => _targetNodeType;
+        set
+        {
+            if (SetProperty(ref _targetNodeType, value))
+                OnPropertyChanged(nameof(QualityModeText));
+        }
+    }
+
     public QualityMode QualityMode
     {
         get => _qualityMode;
@@ -135,12 +150,14 @@ public sealed class RouteRowViewModel : ViewModelBase
         }
     }
 
-    public string QualityModeText => _qualityMode switch
-    {
-        QualityMode.AutoWorstSource => "Авто (худший)",
-        QualityMode.AutoBestSource => "Авто (лучший)",
-        _ => "Вручную"
-    };
+    public string QualityModeText => _targetNodeType != AudioNodeType.Mixer
+        ? "Аппаратный"
+        : _qualityMode switch
+        {
+            QualityMode.AutoWorstSource => "Авто (худший)",
+            QualityMode.AutoBestSource => "Авто (лучший)",
+            _ => "Вручную"
+        };
 
     public string StatusText => _isMuted ? "Мутирован" : _volume <= 0.001f ? "0% Громкости" : "Активен";
 
@@ -159,5 +176,37 @@ public sealed class RouteRowViewModel : ViewModelBase
         ToggleMuteCommand = new RelayCommand(() => IsMuted = !IsMuted);
         ResetVolumeCommand = new RelayCommand(() => Volume = 1.0f);
         DeleteCommand = new RelayCommand(() => OnDeleteRequested?.Invoke(this));
+    }
+
+    public void SyncFromDomain(
+        string sourceName,
+        string targetName,
+        float volume,
+        bool isMuted,
+        int sampleRate,
+        int bitDepth,
+        int channels,
+        int bufferFrames,
+        AudioNodeType targetNodeType,
+        QualityMode qualityMode)
+    {
+        _isUpdatingFromStore = true;
+        try
+        {
+            SourceName = sourceName;
+            TargetName = targetName;
+            Volume = volume;
+            IsMuted = isMuted;
+            SampleRate = sampleRate;
+            BitDepth = bitDepth;
+            Channels = channels;
+            BufferFrames = bufferFrames;
+            TargetNodeType = targetNodeType;
+            QualityMode = qualityMode;
+        }
+        finally
+        {
+            _isUpdatingFromStore = false;
+        }
     }
 }

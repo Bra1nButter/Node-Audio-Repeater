@@ -7,13 +7,13 @@
     <converters:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter"/>
     <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
 
-    <!-- Color Brushes -->
+    <!-- High-Contrast Color Brushes -->
     <SolidColorBrush x:Key="BgDarkBrush" Color="#0F0F12"/>
-    <SolidColorBrush x:Key="SurfaceBrush" Color="#18181C"/>
-    <SolidColorBrush x:Key="CardBrush" Color="#222228"/>
-    <SolidColorBrush x:Key="CardBorderBrush" Color="#32323D"/>
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F4F5"/>
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A1AA"/>
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#18181E"/>
+    <SolidColorBrush x:Key="CardBrush" Color="#202028"/>
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#383846"/>
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#D4D4DC"/>
     <SolidColorBrush x:Key="AccentCyanBrush" Color="#00D2FF"/>
     <SolidColorBrush x:Key="AccentEmeraldBrush" Color="#10B981"/>
     <SolidColorBrush x:Key="AccentPurpleBrush" Color="#A855F7"/>
@@ -21,31 +21,31 @@
     <SolidColorBrush x:Key="AlertYellowBrush" Color="#FACC15"/>
     <SolidColorBrush x:Key="AccentRedBrush" Color="#EF4444"/>
 
-    <!-- Live Peak VU Meter Gradients -->
-    <LinearGradientBrush x:Key="DawPeakMeterBrush" MappingMode="Absolute" StartPoint="0,0" EndPoint="240,0">
+    <!-- 3-Zone Segmented dB VU Meter Gradient (268px Track: 0..201px Green [-48..-12dB], 201..251.25px Yellow [-12..-3dB], 251.25..268px Red [-3..0dB]) -->
+    <LinearGradientBrush x:Key="DawPeakMeterBrush" MappingMode="Absolute" StartPoint="0,0" EndPoint="268,0">
         <GradientStop Color="#10B981" Offset="0.0"/>
-        <GradientStop Color="#10B981" Offset="168.0"/>
-        <GradientStop Color="#F59E0B" Offset="187.2"/>
-        <GradientStop Color="#F59E0B" Offset="211.2"/>
-        <GradientStop Color="#EF4444" Offset="225.6"/>
-        <GradientStop Color="#EF4444" Offset="240.0"/>
+        <GradientStop Color="#22C55E" Offset="0.749"/>
+        <GradientStop Color="#FACC15" Offset="0.751"/>
+        <GradientStop Color="#F59E0B" Offset="0.936"/>
+        <GradientStop Color="#EF4444" Offset="0.938"/>
+        <GradientStop Color="#DC2626" Offset="1.0"/>
     </LinearGradientBrush>
 
     <LinearGradientBrush x:Key="DawPeakMeterRelativeBrush" StartPoint="0,0" EndPoint="1,0">
         <GradientStop Color="#10B981" Offset="0.0"/>
-        <GradientStop Color="#10B981" Offset="0.70"/>
-        <GradientStop Color="#F59E0B" Offset="0.78"/>
-        <GradientStop Color="#F59E0B" Offset="0.88"/>
-        <GradientStop Color="#EF4444" Offset="0.94"/>
-        <GradientStop Color="#EF4444" Offset="1.0"/>
+        <GradientStop Color="#22C55E" Offset="0.749"/>
+        <GradientStop Color="#FACC15" Offset="0.751"/>
+        <GradientStop Color="#F59E0B" Offset="0.936"/>
+        <GradientStop Color="#EF4444" Offset="0.938"/>
+        <GradientStop Color="#DC2626" Offset="1.0"/>
     </LinearGradientBrush>
 
     <!-- Button Style -->
     <Style TargetType="Button">
         <Setter Property="Background" Value="#2D2D38"/>
-        <Setter Property="Foreground" Value="#F4F4F5"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="BorderBrush" Value="#3F3F4E"/>
+        <Setter Property="BorderBrush" Value="#464656"/>
         <Setter Property="Padding" Value="12,6"/>
         <Setter Property="FontFamily" Value="Segoe UI"/>
         <Setter Property="FontSize" Value="12"/>
@@ -64,7 +64,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="border" Property="Background" Value="#3B3B4A"/>
-                            <Setter TargetName="border" Property="BorderBrush" Value="#525266"/>
+                            <Setter TargetName="border" Property="BorderBrush" Value="#62627A"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="border" Property="Background" Value="#252530"/>
@@ -80,8 +80,9 @@
 
     <!-- Dark DAW CheckBox Style -->
     <Style TargetType="CheckBox">
-        <Setter Property="Foreground" Value="#F4F4F5"/>
-        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Template">
@@ -91,8 +92,8 @@
                         <Border x:Name="checkBoxBorder"
                                 Width="15" Height="15"
                                 CornerRadius="3"
-                                Background="#18181C"
-                                BorderBrush="#525266"
+                                Background="#141418"
+                                BorderBrush="#626278"
                                 BorderThickness="1"
                                 VerticalAlignment="Center"
                                 SnapsToDevicePixels="True">
@@ -104,7 +105,7 @@
                                   HorizontalAlignment="Center"
                                   VerticalAlignment="Center"/>
                         </Border>
-                        <ContentPresenter Margin="6,0,0,0"
+                        <ContentPresenter Margin="5,0,0,0"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                           RecognizesAccessKey="True"/>
                     </StackPanel>
@@ -167,7 +168,7 @@
     <Style TargetType="MenuItem">
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="OverridesDefaultStyle" Value="True"/>
-        <Setter Property="Foreground" Value="#F4F4F5"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="Padding" Value="10,6"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -292,10 +293,11 @@
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Foreground" Value="#F4F4F5"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+        <Setter Property="FontSize" Value="11.5"/>
         <Setter Property="Padding" Value="8,4"/>
         <Setter Property="Margin" Value="1,1"/>
-        <Setter Property="MinHeight" Value="22"/>
+        <Setter Property="MinHeight" Value="24"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -328,14 +330,14 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Path x:Name="arrow" Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#A1A1AA" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0" SnapsToDevicePixels="True"/>
+                <Path x:Name="arrow" Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#D4D4DC" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0" SnapsToDevicePixels="True"/>
             </Grid>
         </Border>
         <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="templateRoot" Property="Background" Value="#262630"/>
-                <Setter TargetName="templateRoot" Property="BorderBrush" Value="#525266"/>
-                <Setter TargetName="arrow" Property="Stroke" Value="#F4F4F5"/>
+                <Setter TargetName="templateRoot" Property="BorderBrush" Value="#62627A"/>
+                <Setter TargetName="arrow" Property="Stroke" Value="#FFFFFF"/>
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
                 <Setter TargetName="templateRoot" Property="Background" Value="#1E1E26"/>
@@ -346,12 +348,13 @@
     </ControlTemplate>
 
     <Style TargetType="ComboBox">
-        <Setter Property="Background" Value="#18181C"/>
-        <Setter Property="Foreground" Value="#F4F4F5"/>
-        <Setter Property="BorderBrush" Value="#383844"/>
+        <Setter Property="Background" Value="#14141A"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+        <Setter Property="BorderBrush" Value="#454556"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="8,2,22,2"/>
-        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="MaxDropDownHeight" Value="260"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -365,10 +368,7 @@
                         <ContentPresenter x:Name="contentPresenter" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="{TemplateBinding Padding}" IsHitTestVisible="False" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
                         <Popup x:Name="PART_Popup" AllowsTransparency="True" IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}" Placement="Bottom" VerticalOffset="2" PopupAnimation="Slide">
                             <Grid Margin="0,0,10,10">
-                                <Border x:Name="dropDownBorder" Background="#16161B" BorderBrush="#383844" BorderThickness="1" CornerRadius="6" Padding="3" MinWidth="{Binding ActualWidth, ElementName=templateRoot}" MaxHeight="{TemplateBinding MaxDropDownHeight}" SnapsToDevicePixels="True">
-                                    <Border.Effect>
-                                        <DropShadowEffect BlurRadius="12" ShadowDepth="4" Direction="270" Opacity="0.5" Color="#000000"/>
-                                    </Border.Effect>
+                                <Border x:Name="dropDownBorder" Background="#16161B" BorderBrush="#454556" BorderThickness="1" CornerRadius="6" Padding="3" MinWidth="{Binding ActualWidth, ElementName=templateRoot}" MaxHeight="{TemplateBinding MaxDropDownHeight}" SnapsToDevicePixels="True">
                                     <ScrollViewer x:Name="DropDownScrollViewer" CanContentScroll="True" SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                         <ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Contained" SnapsToDevicePixels="True"/>
                                     </ScrollViewer>
@@ -387,10 +387,11 @@
     </Style>
 
     <Style x:Key="DawCompactComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
-        <Setter Property="Height" Value="22"/>
-        <Setter Property="FontSize" Value="10"/>
-        <Setter Property="Padding" Value="6,1,20,1"/>
-        <Setter Property="Background" Value="#18181C"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="7,1,20,1"/>
+        <Setter Property="Background" Value="#14141A"/>
     </Style>
 
     <!-- Slider Style -->
@@ -400,7 +401,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border x:Name="thumbBorder" Width="12" Height="18" Background="#2D2D38" BorderBrush="#525266" BorderThickness="1" CornerRadius="2" SnapsToDevicePixels="True">
+                    <Border x:Name="thumbBorder" Width="12" Height="18" Background="#2D2D38" BorderBrush="#64647A" BorderThickness="1" CornerRadius="2" SnapsToDevicePixels="True">
                         <Rectangle Width="2" Height="10" Fill="#00D2FF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                 </ControlTemplate>
@@ -417,7 +418,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
                     <Grid VerticalAlignment="Center">
-                        <Border Height="4" Background="#141418" BorderBrush="#32323D" BorderThickness="1" CornerRadius="2" Margin="5,0"/>
+                        <Border Height="5" Background="#121216" BorderBrush="#3E3E4E" BorderThickness="1" CornerRadius="2.5" Margin="5,0"/>
                         <Track x:Name="PART_Track">
                             <Track.Thumb>
                                 <Thumb Style="{StaticResource DawSliderThumbStyle}"/>
@@ -435,8 +436,8 @@
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Padding" Value="10,5"/>
-        <Setter Property="FontSize" Value="11"/>
-        <Setter Property="Foreground" Value="#A1A1AA"/>
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="Foreground" Value="#D4D4DC"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
@@ -459,8 +460,8 @@
     <!-- TextBox Style -->
     <Style TargetType="TextBox">
         <Setter Property="Background" Value="#141418"/>
-        <Setter Property="Foreground" Value="#F4F4F5"/>
-        <Setter Property="BorderBrush" Value="#383844"/>
+        <Setter Property="Foreground" Value="#FFFFFF"/>
+        <Setter Property="BorderBrush" Value="#454556"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CaretBrush" Value="#00D2FF"/>
         <Setter Property="SelectionBrush" Value="#00D2FF"/>

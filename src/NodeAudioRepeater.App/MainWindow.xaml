@@ -6,9 +6,13 @@
         xmlns:vm="clr-namespace:NodeAudioRepeater.App.ViewModels"
         mc:Ignorable="d"
         Title="Node Audio Repeater — Низколатентный многоканальный повторитель звука"
-        Height="860" Width="1340"
-        MinHeight="600" MinWidth="900"
+        Height="860" Width="1360"
+        MinHeight="600" MinWidth="920"
         WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Auto"
         Background="{StaticResource BgDarkBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
 
@@ -29,8 +33,8 @@
                         <TextBlock Text="▲" Foreground="#000000" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="NODE AUDIO REPEATER" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}"/>
-                        <TextBlock Text="Windows WASAPI Low-Latency Engine" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="NODE AUDIO REPEATER" FontWeight="Bold" FontSize="13.5" Foreground="{StaticResource TextPrimaryBrush}"/>
+                        <TextBlock Text="Windows WASAPI Low-Latency Engine" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -47,16 +51,15 @@
 
                 <!-- Cluster 3: Latency & Hardware Buffer Size Controls -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,18,4">
-                    <TextBlock Text="Буфер аппаратный:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <TextBlock Text="Буфер аппаратный:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
                     <ComboBox Width="100" Margin="0,0,10,0"
                               ItemsSource="{Binding AvailableBufferSizes}"
                               SelectedItem="{Binding MasterBufferFrameSize, Mode=TwoWay}"/>
 
-                    <!-- Latency Badge -->
                     <Border Background="#1C2E2A" BorderBrush="{StaticResource AccentEmeraldBrush}" BorderThickness="1" CornerRadius="5" Padding="8,4" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="⚡ " Foreground="{StaticResource AccentEmeraldBrush}" FontSize="11"/>
-                            <TextBlock Text="{Binding LatencyDisplay}" Foreground="{StaticResource AccentEmeraldBrush}" FontWeight="Bold" FontSize="11"/>
+                            <TextBlock Text="⚡ " Foreground="{StaticResource AccentEmeraldBrush}" FontSize="11.5"/>
+                            <TextBlock Text="{Binding LatencyDisplay}" Foreground="{StaticResource AccentEmeraldBrush}" FontWeight="Bold" FontSize="11.5"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -157,7 +160,7 @@
                         </ContextMenu>
                     </Canvas.ContextMenu>
 
-                    <!-- Background Grid Dots/Lines -->
+                    <!-- Background Grid Dots -->
                     <Canvas.Background>
                         <DrawingBrush TileMode="Tile" Viewport="0,0,40,40" ViewportUnits="Absolute">
                             <DrawingBrush.Drawing>
@@ -167,9 +170,9 @@
                                             <RectangleGeometry Rect="0,0,40,40"/>
                                         </GeometryDrawing.Geometry>
                                     </GeometryDrawing>
-                                    <GeometryDrawing Brush="#1C1C24">
+                                    <GeometryDrawing Brush="#22222C">
                                         <GeometryDrawing.Geometry>
-                                            <EllipseGeometry Center="20,20" RadiusX="1" RadiusY="1"/>
+                                            <EllipseGeometry Center="20,20" RadiusX="1.2" RadiusY="1.2"/>
                                         </GeometryDrawing.Geometry>
                                     </GeometryDrawing>
                                 </DrawingGroup>
@@ -178,7 +181,7 @@
                     </Canvas.Background>
 
                     <!-- Connections (Wires) -->
-                    <ItemsControl ItemsSource="{Binding Connections}">
+                    <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="10">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <Canvas/>
@@ -189,7 +192,9 @@
                                 <Path Data="{Binding BezierPathGeometry}"
                                       Stroke="{StaticResource AccentCyanBrush}"
                                       StrokeThickness="3"
-                                      Opacity="0.85"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Opacity="0.92"
                                       Cursor="Hand"
                                       MouseDown="OnConnectionMouseDown">
                                     <Path.ContextMenu>
@@ -207,14 +212,15 @@
 
                     <!-- Pending Drag Cable -->
                     <Path x:Name="PendingCablePath"
+                          Panel.ZIndex="15"
                           Stroke="{StaticResource AccentAmberBrush}"
-                          StrokeThickness="2"
+                          StrokeThickness="2.5"
                           StrokeDashArray="4 2"
                           IsHitTestVisible="False"
                           Visibility="Collapsed"/>
 
-                    <!-- Nodes (Cards) with Echo Pulse Effect -->
-                    <ItemsControl ItemsSource="{Binding Nodes}">
+                    <!-- Nodes (Cards) with Crisp Vector Text & Echo Pulse Effect -->
+                    <ItemsControl ItemsSource="{Binding Nodes}" Panel.ZIndex="5">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <Canvas/>
@@ -228,7 +234,11 @@
                         </ItemsControl.ItemContainerStyle>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                <Grid Width="260">
+                                <Grid x:Name="NodeCardRoot"
+                                      Width="292"
+                                      Loaded="OnNodeCardLoaded"
+                                      SizeChanged="OnNodeCardSizeChanged">
+
                                     <!-- Echo Wave 1 -->
                                     <Border x:Name="EchoWave1"
                                             CornerRadius="8"
@@ -255,18 +265,28 @@
                                         </Border.RenderTransform>
                                     </Border>
 
-                                    <!-- Main Node Card -->
+                                    <!-- Separate Shadow Layer (Prevents WPF Bitmap Effect Blur on Node Text at any Zoom!) -->
+                                    <Border x:Name="NodeShadowLayer"
+                                            Background="{StaticResource CardBrush}"
+                                            CornerRadius="8"
+                                            IsHitTestVisible="False">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="14" ShadowDepth="4" Direction="270" Opacity="0.45" Color="#000000"/>
+                                        </Border.Effect>
+                                    </Border>
+
+                                    <!-- Main Vector Node Card (No Bitmap Effect on Content Tree -> 100% Razor Sharp Text) -->
                                     <Border x:Name="NodeCardBorder"
-                                            Width="260"
+                                            Width="292"
                                             Background="{StaticResource CardBrush}"
                                             BorderBrush="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
-                                            BorderThickness="1.5" CornerRadius="8"
+                                            BorderThickness="1.5"
+                                            CornerRadius="8"
+                                            SnapsToDevicePixels="True"
+                                            UseLayoutRounding="True"
                                             MouseDown="OnNodeMouseDown"
                                             MouseMove="OnNodeMouseMove"
                                             MouseUp="OnNodeMouseUp">
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="12" ShadowDepth="4" Direction="270" Opacity="0.35" Color="#000000"/>
-                                        </Border.Effect>
 
                                         <Border.ContextMenu>
                                             <ContextMenu>
@@ -281,13 +301,13 @@
                                             </ContextMenu>
                                         </Border.ContextMenu>
 
-                                        <Grid Margin="10">
+                                        <Grid Margin="11">
                                             <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/> <!-- 0: Header -->
+                                                <RowDefinition Height="Auto"/> <!-- 1: Alert Banner -->
+                                                <RowDefinition Height="Auto"/> <!-- 2: dB VU Meter + Scale + Peak Hold + Clip -->
+                                                <RowDefinition Height="Auto"/> <!-- 3: Dynamic Input/Output Pins -->
+                                                <RowDefinition Height="Auto"/> <!-- 4: Controls -->
                                             </Grid.RowDefinitions>
 
                                             <!-- 0: Header -->
@@ -297,71 +317,71 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Grid.Column="0">
-                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                                        <Border HorizontalAlignment="Left" Background="#2C2C36" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                        <Border HorizontalAlignment="Left" Background="#2E2E3A" CornerRadius="4" Padding="7,2" Margin="0,0,6,0">
                                                             <TextBlock Text="{Binding NodeType, Converter={StaticResource NodeTypeToBadgeTextConverter}}"
                                                                        Foreground="{Binding NodeType, Converter={StaticResource NodeTypeToColorConverter}}"
-                                                                       FontSize="9" FontWeight="Bold"/>
+                                                                       FontSize="10.5" FontWeight="Bold"/>
                                                         </Border>
                                                         <Button Content="{Binding MuteButtonText}"
                                                                 Command="{Binding ToggleMuteCommand}"
-                                                                Padding="5,1" FontSize="9" Height="18"
-                                                                Margin="0,0,4,0"/>
+                                                                Padding="6,1" FontSize="10.5" Height="20"
+                                                                Margin="0,0,6,0"/>
                                                         <CheckBox Content="LIM"
                                                                   ToolTip="Мягкий защитный пиковый лимитер"
                                                                   IsChecked="{Binding EnableLimiter, Mode=TwoWay}"
                                                                   Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                                  FontSize="9" VerticalAlignment="Center"/>
+                                                                  FontSize="10.5" VerticalAlignment="Center"/>
                                                         <CheckBox Content="EXCL"
                                                                   ToolTip="Монопольный режим WASAPI Exclusive"
                                                                   IsChecked="{Binding ExclusiveMode, Mode=TwoWay}"
                                                                   Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                                  FontSize="9" VerticalAlignment="Center"/>
+                                                                  FontSize="10.5" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                     <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
                                                              Background="Transparent" BorderThickness="0"
-                                                             Foreground="{StaticResource TextPrimaryBrush}"
-                                                             FontWeight="Bold" FontSize="13"/>
+                                                             Foreground="#FFFFFF"
+                                                             FontWeight="Bold" FontSize="14"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                                                    <Button Content="🔄" Width="20" Height="20" Padding="0" Margin="0,0,2,0"
-                                                            ToolTip="Перезапустить узел и сбросить ошибки/XRun"
+                                                    <Button Content="🔄" Width="22" Height="22" Padding="0" Margin="0,0,2,0"
+                                                            ToolTip="Перезапустить узел и сбросить ошибки/XRun/Clip"
                                                             Command="{Binding RestartNodeCommand}"
-                                                            Background="Transparent" BorderThickness="0" Foreground="#A1A1AA"/>
-                                                    <Button Content="📋" Width="20" Height="20" Padding="0" Margin="0,0,2,0"
+                                                            Background="Transparent" BorderThickness="0" Foreground="#D4D4DC"/>
+                                                    <Button Content="📋" Width="22" Height="22" Padding="0" Margin="0,0,2,0"
                                                             ToolTip="Дублировать узел"
                                                             Command="{Binding DuplicateNodeCommand}"
-                                                            Background="Transparent" BorderThickness="0" Foreground="#A1A1AA"/>
-                                                    <Button Content="✕" Width="20" Height="20" Padding="0"
+                                                            Background="Transparent" BorderThickness="0" Foreground="#D4D4DC"/>
+                                                    <Button Content="✕" Width="22" Height="22" Padding="0"
                                                             ToolTip="Удалить узел"
-                                                            Background="Transparent" BorderThickness="0" Foreground="#71717A"
+                                                            Background="Transparent" BorderThickness="0" Foreground="#A1A1B5"
                                                             Click="OnDeleteNodeClick"/>
                                                 </StackPanel>
                                             </Grid>
 
                                             <!-- 1: Alert Banner -->
-                                            <Border Grid.Row="1" Margin="0,0,0,6" Padding="6,3" CornerRadius="4"
+                                            <Border Grid.Row="1" Margin="0,0,0,7" Padding="7,4" CornerRadius="4"
                                                     Visibility="{Binding HasAnyAlert, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                 <Border.Style>
                                                     <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="#381E1E"/>
+                                                        <Setter Property="Background" Value="#3D1C1C"/>
                                                         <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
                                                         <Setter Property="BorderThickness" Value="1"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
-                                                                <Setter Property="Background" Value="#382E1E"/>
+                                                                <Setter Property="Background" Value="#3D3118"/>
                                                                 <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Border.Style>
-                                                <TextBlock Text="{Binding AlertBannerText}" FontSize="9" FontWeight="SemiBold" TextWrapping="Wrap">
+                                                <TextBlock Text="{Binding AlertBannerText}" FontSize="10.5" FontWeight="SemiBold" TextWrapping="Wrap">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{StaticResource AccentRedBrush}"/>
+                                                            <Setter Property="Foreground" Value="#FCA5A5"/>
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
-                                                                    <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}"/>
+                                                                    <Setter Property="Foreground" Value="#FDE047"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
@@ -369,54 +389,179 @@
                                                 </TextBlock>
                                             </Border>
 
-                                            <!-- 2: Live Peak VU Meter -->
-                                            <Border Grid.Row="2" Height="6" Margin="0,0,0,8" Background="#16161B" CornerRadius="2" ClipToBounds="True">
-                                                <Border HorizontalAlignment="Left"
-                                                        Width="{Binding PeakLevelWidth}"
-                                                        Background="{StaticResource DawPeakMeterBrush}"
-                                                        CornerRadius="2"/>
-                                            </Border>
+                                            <!-- 2: 3-Color dB VU Meter with Numerical Scale, 5s Local Maximum (Peak Hold) & Sticky CLIP Indicator -->
+                                            <StackPanel Grid.Row="2" Margin="0,0,0,9">
+                                                <!-- Numeric dB Readout, Local Peak Hold Readout & Sticky CLIP LED -->
+                                                <Grid Margin="0,0,0,3">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding PeakDbText}"
+                                                               FontSize="10.5" FontWeight="Bold"
+                                                               Foreground="#FFFFFF"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding PeakHoldDbText}"
+                                                               FontSize="10" FontWeight="SemiBold"
+                                                               Foreground="#D4D4DC"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="2"
+                                                            CornerRadius="3"
+                                                            Padding="5,1"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="#18181E"/>
+                                                                <Setter Property="BorderBrush" Value="#383846"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsClipping}" Value="True">
+                                                                        <Setter Property="Background" Value="#EF4444"/>
+                                                                        <Setter Property="BorderBrush" Value="#FCA5A5"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="CLIP" FontSize="9.5" FontWeight="Bold">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="#717182"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsClipping}" Value="True">
+                                                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Border>
+                                                </Grid>
 
-                                            <!-- 3: Pins Area -->
-                                            <Grid Grid.Row="3" Margin="0,0,0,8">
+                                                <!-- 3-Zone Segmented Meter Track (268px wide) -->
+                                                <Border Width="268" Height="10" Background="#121216" BorderBrush="#383846" BorderThickness="1" CornerRadius="3" ClipToBounds="True" HorizontalAlignment="Left">
+                                                    <Grid Width="268" Height="8">
+                                                        <!-- Dim 3-Color Background Zones: Green (-48..-12dB: 0..201px), Yellow (-12..-3dB: 201..251.25px), Red (-3..0dB: 251.25..268px) -->
+                                                        <Canvas Width="268" Height="8" IsHitTestVisible="False">
+                                                            <Rectangle Canvas.Left="0" Width="201" Height="8" Fill="#122B22"/>
+                                                            <Rectangle Canvas.Left="201" Width="50.25" Height="8" Fill="#2E2610"/>
+                                                            <Rectangle Canvas.Left="251.25" Width="16.75" Height="8" Fill="#331515"/>
+                                                        </Canvas>
+
+                                                        <!-- Active 3-Color Level Bar -->
+                                                        <Border HorizontalAlignment="Left"
+                                                                Width="{Binding PeakLevelWidth}"
+                                                                Background="{StaticResource DawPeakMeterBrush}"/>
+
+                                                        <!-- Zone Divider Ticks (-24dB @ 134px, -12dB @ 201px, -6dB @ 234.5px, -3dB @ 251.25px) -->
+                                                        <Canvas Width="268" Height="8" IsHitTestVisible="False">
+                                                            <Rectangle Canvas.Left="67" Width="1" Height="8" Fill="#33000000"/>
+                                                            <Rectangle Canvas.Left="134" Width="1" Height="8" Fill="#55000000"/>
+                                                            <Rectangle Canvas.Left="201" Width="1.2" Height="8" Fill="#AA000000"/>
+                                                            <Rectangle Canvas.Left="234.5" Width="1" Height="8" Fill="#55000000"/>
+                                                            <Rectangle Canvas.Left="251.25" Width="1.2" Height="8" Fill="#AA000000"/>
+
+                                                            <!-- 5-Second Local Maximum (Peak Hold) Marker -->
+                                                            <Rectangle Canvas.Left="{Binding PeakHoldOffset}"
+                                                                       Width="2.5" Height="8"
+                                                                       Fill="#FFFFFF"
+                                                                       Visibility="{Binding ShowPeakHoldMarker, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                        </Canvas>
+                                                    </Grid>
+                                                </Border>
+
+                                                <!-- Decibel Scale Markings (-48, -36, -24, -12, -6, -3, 0 dB) -->
+                                                <Canvas Width="268" Height="13" Margin="0,2,0,0" HorizontalAlignment="Left" IsHitTestVisible="False">
+                                                    <TextBlock Canvas.Left="0" Text="-48" FontSize="9.5" FontWeight="SemiBold" Foreground="#10B981"/>
+                                                    <TextBlock Canvas.Left="58" Text="-36" FontSize="9.5" FontWeight="SemiBold" Foreground="#10B981"/>
+                                                    <TextBlock Canvas.Left="125" Text="-24" FontSize="9.5" FontWeight="SemiBold" Foreground="#10B981"/>
+                                                    <TextBlock Canvas.Left="191" Text="-12" FontSize="9.5" FontWeight="Bold" Foreground="#FACC15"/>
+                                                    <TextBlock Canvas.Left="227" Text="-6" FontSize="9.5" FontWeight="SemiBold" Foreground="#F59E0B"/>
+                                                    <TextBlock Canvas.Left="244" Text="-3" FontSize="9.5" FontWeight="Bold" Foreground="#EF4444"/>
+                                                    <TextBlock Canvas.Left="260" Text="0" FontSize="9.5" FontWeight="Bold" Foreground="#EF4444"/>
+                                                </Canvas>
+                                            </StackPanel>
+
+                                            <!-- 3: Pins Area (Dynamic X occupied + 1 free on Repeaters; exact Ellipse centers measured for wires) -->
+                                            <Grid Grid.Row="3" Margin="0,0,0,9">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
 
+                                                <!-- Input Pins (Left) -->
                                                 <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                            <StackPanel Orientation="Horizontal" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                                <Ellipse Width="10" Height="10" Fill="{StaticResource AccentCyanBrush}" Margin="0,0,6,0"/>
-                                                                <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                            <StackPanel Orientation="Horizontal" Margin="0,3" Cursor="Hand" MouseDown="OnPinMouseDown">
+                                                                <Ellipse Width="12" Height="12"
+                                                                         Stroke="#FFFFFF"
+                                                                         StrokeThickness="1.2"
+                                                                         Margin="0,0,7,0"
+                                                                         Loaded="OnPinSocketLoaded">
+                                                                    <Ellipse.Style>
+                                                                        <Style TargetType="Ellipse">
+                                                                            <Setter Property="Fill" Value="#1E293B"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                                    <Setter Property="Fill" Value="{StaticResource AccentCyanBrush}"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Ellipse.Style>
+                                                                </Ellipse>
+                                                                <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
 
+                                                <!-- Output Pins (Right) -->
                                                 <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                                <TextBlock Text="{Binding Name}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                                <Ellipse Width="10" Height="10" Fill="{StaticResource AccentEmeraldBrush}"/>
+                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,3" Cursor="Hand" MouseDown="OnPinMouseDown">
+                                                                <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                                <Ellipse Width="12" Height="12"
+                                                                         Stroke="#FFFFFF"
+                                                                         StrokeThickness="1.2"
+                                                                         Loaded="OnPinSocketLoaded">
+                                                                    <Ellipse.Style>
+                                                                        <Style TargetType="Ellipse">
+                                                                            <Setter Property="Fill" Value="#142E24"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                                    <Setter Property="Fill" Value="{StaticResource AccentEmeraldBrush}"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Ellipse.Style>
+                                                                </Ellipse>
                                                             </StackPanel>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
                                             </Grid>
 
-                                            <!-- 4: Controls -->
+                                            <!-- 4: Controls, Device, Quality (Repeaters Only) & Format Settings -->
                                             <StackPanel Grid.Row="4">
-                                                <TextBlock Text="{Binding DeviceDisplayName}" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
+                                                <TextBlock Text="{Binding DeviceDisplayName}"
+                                                           FontSize="11" FontWeight="Medium"
+                                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,0,0,5"
+                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
-                                                <Grid Margin="0,0,0,5" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <!-- Input Capture Device Selector -->
+                                                <Grid Margin="0,0,0,6" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Вход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Grid.Column="0" Text="Вход:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                                     <ComboBox Grid.Column="1"
                                                               Style="{StaticResource DawCompactComboBoxStyle}"
                                                               ItemsSource="{Binding AvailableCaptureDevices}"
@@ -424,12 +569,13 @@
                                                               DisplayMemberPath="Name"/>
                                                 </Grid>
 
-                                                <Grid Margin="0,0,0,5" Visibility="{Binding IsOutputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                <!-- Output Render Device Selector -->
+                                                <Grid Margin="0,0,0,6" Visibility="{Binding IsOutputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Выход:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Grid.Column="0" Text="Выход:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                                     <ComboBox Grid.Column="1"
                                                               Style="{StaticResource DawCompactComboBoxStyle}"
                                                               ItemsSource="{Binding AvailableRenderDevices}"
@@ -437,31 +583,34 @@
                                                               DisplayMemberPath="Name"/>
                                                 </Grid>
 
-                                                <Grid Margin="0,0,0,5">
+                                                <!-- Volume Fader -->
+                                                <Grid Margin="0,0,0,6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Громк.:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Grid.Column="0" Text="Громк.:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                                     <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
                                                             Value="{Binding Volume, Mode=TwoWay}"/>
-                                                    <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" VerticalAlignment="Center" FontSize="10" FontWeight="Bold" Margin="6,0,0,0" Width="36" TextAlignment="Right"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" VerticalAlignment="Center" FontSize="11.5" FontWeight="Bold" Foreground="#FFFFFF" Margin="6,0,0,0" Width="40" TextAlignment="Right"/>
                                                 </Grid>
 
-                                                <Grid Margin="0,0,0,5">
+                                                <!-- Quality Mode Selector (ONLY for Repeater / Mixer Nodes!) -->
+                                                <Grid Margin="0,0,0,6" Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                    <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                                     <ComboBox Grid.Column="1"
                                                               Style="{StaticResource DawCompactComboBoxStyle}"
                                                               ItemsSource="{Binding AvailableQualityModes}"
                                                               SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
                                                 </Grid>
 
-                                                <Grid Margin="0,0,0,4">
+                                                <!-- Interactive SampleRate, BitDepth & Channels -->
+                                                <Grid Margin="0,0,0,5">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="1.25*"/>
                                                         <ColumnDefinition Width="0.9*"/>
@@ -472,13 +621,13 @@
                                                               Style="{StaticResource DawCompactComboBoxStyle}"
                                                               ItemsSource="{Binding AvailableSampleRates}"
                                                               SelectedItem="{Binding SampleRate, Mode=TwoWay}"
-                                                              Margin="0,0,3,0"/>
+                                                              Margin="0,0,4,0"/>
                                                     <ComboBox Grid.Column="1"
                                                               ToolTip="Разрядность (Бит)"
                                                               Style="{StaticResource DawCompactComboBoxStyle}"
                                                               ItemsSource="{Binding AvailableBitDepths}"
                                                               SelectedItem="{Binding BitDepth, Mode=TwoWay}"
-                                                              Margin="0,0,3,0"/>
+                                                              Margin="0,0,4,0"/>
                                                     <ComboBox Grid.Column="2"
                                                               ToolTip="Количество аудиоканалов (1=Mono, 2=Stereo, 6=5.1, 8=7.1)"
                                                               Style="{StaticResource DawCompactComboBoxStyle}"
@@ -486,13 +635,14 @@
                                                               SelectedItem="{Binding Channels, Mode=TwoWay}"/>
                                                 </Grid>
 
+                                                <!-- Format Summary & Latency Readout -->
                                                 <Grid Margin="0,2,0,0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding FormatSummaryText}" FontSize="9" Foreground="#71717A" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="1" Text="{Binding LatencyMsText}" FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource AccentEmeraldBrush}" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="0" Text="{Binding FormatSummaryText}" FontSize="10.5" FontWeight="Medium" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding LatencyMsText}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}" VerticalAlignment="Center"/>
                                                 </Grid>
                                             </StackPanel>
                                         </Grid>
@@ -504,9 +654,9 @@
                                         <Setter TargetName="EchoWave1" Property="BorderBrush" Value="#EF4444"/>
                                         <Setter TargetName="EchoWave2" Property="BorderBrush" Value="#EF4444"/>
                                         <Setter TargetName="NodeCardBorder" Property="BorderBrush" Value="#EF4444"/>
-                                        <Setter TargetName="NodeCardBorder" Property="Effect">
+                                        <Setter TargetName="NodeShadowLayer" Property="Effect">
                                             <Setter.Value>
-                                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.6" Color="#EF4444"/>
+                                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.65" Color="#EF4444"/>
                                             </Setter.Value>
                                         </Setter>
                                         <DataTrigger.EnterActions>
@@ -543,9 +693,9 @@
                                         <Setter TargetName="EchoWave1" Property="BorderBrush" Value="#F59E0B"/>
                                         <Setter TargetName="EchoWave2" Property="BorderBrush" Value="#F59E0B"/>
                                         <Setter TargetName="NodeCardBorder" Property="BorderBrush" Value="#F59E0B"/>
-                                        <Setter TargetName="NodeCardBorder" Property="Effect">
+                                        <Setter TargetName="NodeShadowLayer" Property="Effect">
                                             <Setter.Value>
-                                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.6" Color="#F59E0B"/>
+                                                <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.65" Color="#F59E0B"/>
                                             </Setter.Value>
                                         </Setter>
                                         <DataTrigger.EnterActions>
@@ -596,8 +746,8 @@
                         Visibility="{Binding ShowMinimap, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <StackPanel>
                         <Grid Margin="0,0,0,4">
-                            <TextBlock Text="МИНИКАРТА" FontSize="9" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <TextBlock Text="ЛКМ — обзор" FontSize="8" Foreground="#71717A" HorizontalAlignment="Right"/>
+                            <TextBlock Text="МИНИКАРТА" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}"/>
+                            <TextBlock Text="ЛКМ — обзор" FontSize="9" Foreground="#A1A1B5" HorizontalAlignment="Right"/>
                         </Grid>
                         <Border BorderBrush="#282832" BorderThickness="1" CornerRadius="3" ClipToBounds="True">
                             <Canvas x:Name="MinimapCanvas"
@@ -668,7 +818,7 @@
                                    Width="44"
                                    TextAlignment="Center"
                                    VerticalAlignment="Center"
-                                   FontSize="11"
+                                   FontSize="11.5"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimaryBrush}"
                                    Margin="0,0,6,0"/>
@@ -717,21 +867,21 @@
                         <StackPanel Grid.Row="0" Margin="0,0,0,10">
                             <TextBlock Text="ТЕКСТОВОЕ ПРЕДСТАВЛЕНИЕ МАРШРУТИЗАЦИИ (СТРОКА / СКРИПТ)"
                                        FontWeight="Bold" FontSize="12" Foreground="{StaticResource AccentCyanBrush}"/>
-                            <TextBlock Text="Редактируйте параметры и связи узлов прямо в строковом формате. Таблицы и карта обновятся автоматически."
-                                       FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock Text="Отражение единого состояния системы. Изменения синхронизируются с таблицами и картой."
+                                       FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                         </StackPanel>
 
                         <TextBox Grid.Row="1" Text="{Binding DslText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  AcceptsReturn="True" AcceptsTab="True"
                                  FontFamily="Consolas, Cascadia Code, Courier New" FontSize="12"
-                                 Background="#141418" Foreground="#E4E4E7" BorderBrush="{StaticResource CardBorderBrush}"
+                                 Background="#141418" Foreground="#FFFFFF" BorderBrush="{StaticResource CardBorderBrush}"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                  Padding="10"/>
 
                         <Border Grid.Row="2" Background="#2D1515" BorderBrush="{StaticResource AccentRedBrush}"
                                 BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,8,0,0"
                                 Visibility="{Binding HasDslError, Converter={StaticResource BooleanToVisibilityConverter}}">
-                            <TextBlock Text="{Binding DslErrorMessage}" Foreground="{StaticResource AccentRedBrush}" FontSize="11" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding DslErrorMessage}" Foreground="{StaticResource AccentRedBrush}" FontSize="11.5" TextWrapping="Wrap"/>
                         </Border>
 
                         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
@@ -761,15 +911,15 @@
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="1. КОНФИГУРАЦИЯ УЗЛОВ И АУДИОУСТРОЙСТВ (БЕЗ ГРАФА)"
                                            FontWeight="Bold" FontSize="12" Foreground="{StaticResource AccentCyanBrush}"/>
-                                <TextBlock Text="Настраивайте физические устройства, частоту, битность, канальность, буфер, качество и громкость каждого узла."
-                                           FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                <TextBlock Text="Прямое управление единым состоянием узлов, устройств, форматов и повторителей."
+                                           FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="+ Вход" Command="{Binding AddInputNodeCommand}" Padding="10,4" FontSize="11" Margin="0,0,4,0"/>
-                                <Button Content="+ Повторитель" Command="{Binding AddRepeaterNodeCommand}" Padding="10,4" FontSize="11" Margin="0,0,4,0"/>
-                                <Button Content="+ Выход" Command="{Binding AddOutputNodeCommand}" Padding="10,4" FontSize="11" Margin="0,0,6,0"/>
+                                <Button Content="+ Вход" Command="{Binding AddInputNodeCommand}" Padding="10,4" FontSize="11.5" Margin="0,0,4,0"/>
+                                <Button Content="+ Повторитель" Command="{Binding AddRepeaterNodeCommand}" Padding="10,4" FontSize="11.5" Margin="0,0,4,0"/>
+                                <Button Content="+ Выход" Command="{Binding AddOutputNodeCommand}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
                                 <Button Content="{Binding PopulateSystemDevicesButtonText}" Command="{Binding PopulateAllSystemDevicesCommand}"
-                                        Padding="10,4" FontSize="11">
+                                        Padding="10,4" FontSize="11.5">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                             <Setter Property="Background" Value="#1E293B"/>
@@ -798,7 +948,7 @@
                                   AlternatingRowBackground="#24242C"
                                   GridLinesVisibility="Horizontal"
                                   HorizontalGridLinesBrush="#2C2C36"
-                                  Foreground="#F4F4F5"
+                                  Foreground="#FFFFFF"
                                   BorderBrush="{StaticResource CardBorderBrush}"
                                   HeadersVisibility="Column"
                                   Margin="0,0,0,14">
@@ -815,7 +965,7 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     Margin="2" Padding="4,2" FontSize="11"/>
+                                                     Margin="2" Padding="4,2" FontSize="11.5"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -835,7 +985,7 @@
                                                           DisplayMemberPath="Name"
                                                           Visibility="{Binding IsOutputDevice, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="Виртуальная шина"
-                                                           FontSize="10" Foreground="#71717A" VerticalAlignment="Center" Margin="4,0"
+                                                           FontSize="11" Foreground="#A1A1B5" VerticalAlignment="Center" Margin="4,0"
                                                            Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                             </Grid>
                                         </DataTemplate>
@@ -884,10 +1034,15 @@
                                 <DataGridTemplateColumn Header="Качество" Width="0.95*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                            <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
-                                                      ItemsSource="{Binding AvailableQualityModes}"
-                                                      SelectedItem="{Binding QualityMode, Mode=TwoWay}"
-                                                      Margin="2"/>
+                                            <Grid Margin="2">
+                                                <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding AvailableQualityModes}"
+                                                          SelectedItem="{Binding QualityMode, Mode=TwoWay}"
+                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                <TextBlock Text="Аппаратный"
+                                                           FontSize="11" Foreground="#A1A1B5" VerticalAlignment="Center" Margin="4,0"
+                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                            </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -896,7 +1051,7 @@
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
                                                 <Slider Width="70" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}"/>
-                                                <TextBlock Text="{Binding VolumePercentText}" Margin="4,0,0,0" FontSize="10" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding VolumePercentText}" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -912,9 +1067,9 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <StackPanel Orientation="Horizontal" Margin="2,0">
-                                                <Button Content="🔄" ToolTip="Перезапустить узел" Command="{Binding RestartNodeCommand}" Padding="6,2" FontSize="10" Margin="0,0,3,0"/>
-                                                <Button Content="📋" ToolTip="Дублировать" Command="{Binding DuplicateNodeCommand}" Padding="6,2" FontSize="10" Margin="0,0,3,0"/>
-                                                <Button Content="✕" ToolTip="Удалить узел" Command="{Binding DeleteNodeCommand}" Padding="6,2" FontSize="10" Background="#3F1D1D" Foreground="#EF4444"/>
+                                                <Button Content="🔄" ToolTip="Перезапустить узел" Command="{Binding RestartNodeCommand}" Padding="6,2" FontSize="10.5" Margin="0,0,3,0"/>
+                                                <Button Content="📋" ToolTip="Дублировать" Command="{Binding DuplicateNodeCommand}" Padding="6,2" FontSize="10.5" Margin="0,0,3,0"/>
+                                                <Button Content="✕" ToolTip="Удалить узел" Command="{Binding DeleteNodeCommand}" Padding="6,2" FontSize="10.5" Background="#3F1D1D" Foreground="#EF4444"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -931,17 +1086,17 @@
                                 <TextBlock Text="2. ТАБЛИЦА МАРШРУТИЗАЦИИ КАНАЛОВ (СВЯЗИ МЕЖДУ УЗЛАМИ)"
                                            FontWeight="Bold" FontSize="12" Foreground="{StaticResource AccentEmeraldBrush}"/>
                                 <TextBlock Text="Создавайте новые маршруты и управляйте громкостью и статусом каждого соединения."
-                                           FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                           FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Источник:" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Источник:" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                 <ComboBox Width="140"
                                           ItemsSource="{Binding Nodes}"
                                           SelectedItem="{Binding SelectedNewRouteSource, Mode=TwoWay}"
                                           DisplayMemberPath="Name"
                                           Margin="0,0,8,0"/>
                                 <TextBlock Text="→" VerticalAlignment="Center" FontSize="13" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,8,0"/>
-                                <TextBlock Text="Назначение:" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                <TextBlock Text="Назначение:" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                 <ComboBox Width="140"
                                           ItemsSource="{Binding Nodes}"
                                           SelectedItem="{Binding SelectedNewRouteTarget, Mode=TwoWay}"
@@ -966,7 +1121,7 @@
                                   AlternatingRowBackground="#24242C"
                                   GridLinesVisibility="Horizontal"
                                   HorizontalGridLinesBrush="#2C2C36"
-                                  Foreground="#F4F4F5"
+                                  Foreground="#FFFFFF"
                                   BorderBrush="{StaticResource CardBorderBrush}"
                                   HeadersVisibility="Column">
                             <DataGrid.ColumnHeaderStyle>
@@ -985,7 +1140,7 @@
                                         <DataTemplate DataType="{x:Type vm:RouteRowViewModel}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
                                                 <Slider Width="90" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}"/>
-                                                <TextBlock Text="{Binding VolumePercentText}" Margin="6,0,0,0" FontSize="10" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding VolumePercentText}" Margin="6,0,0,0" FontSize="11" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -1005,8 +1160,8 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:RouteRowViewModel}">
                                             <StackPanel Orientation="Horizontal" Margin="2,0">
-                                                <Button Content="100%" ToolTip="Сбросить громкость на 100%" Command="{Binding ResetVolumeCommand}" Padding="6,2" FontSize="10" Margin="0,0,4,0"/>
-                                                <Button Content="Удалить" Command="{Binding DeleteCommand}" Padding="8,2" FontSize="10" Background="#3F1D1D" Foreground="#EF4444"/>
+                                                <Button Content="100%" ToolTip="Сбросить громкость на 100%" Command="{Binding ResetVolumeCommand}" Padding="6,2" FontSize="10.5" Margin="0,0,4,0"/>
+                                                <Button Content="Удалить" Command="{Binding DeleteCommand}" Padding="8,2" FontSize="10.5" Background="#3F1D1D" Foreground="#EF4444"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -1077,7 +1232,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="140"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Размер аппаратного буфера по умолчанию (сэмплов):" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    <TextBlock Grid.Column="0" Text="Размер аппаратного буфера по умолчанию (сэмплов):" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
                                     <ComboBox Grid.Column="1"
                                               ItemsSource="{Binding AvailableBufferSizes}"
                                               SelectedItem="{Binding MasterBufferFrameSize, Mode=TwoWay}"/>
@@ -1094,7 +1249,7 @@
                         </Border>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Сбросить счетчики XRun"
+                            <Button Content="Сбросить счетчики XRun / Clip"
                                     Command="{Binding ResetXrunCountersCommand}"
                                     Margin="0,0,10,0"/>
                             <Button Content="Сохранить и закрыть"
@@ -1117,26 +1272,26 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Защита XRun: " FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="АКТИВНА" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}" Margin="0,0,12,0" VerticalAlignment="Center"
+                    <TextBlock Text="Защита XRun: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="АКТИВНА" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}" Margin="0,0,12,0" VerticalAlignment="Center"
                                Visibility="{Binding EnableXrunProtection, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
-                    <TextBlock Text="Частота: " FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding SampleRate}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="Частота: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding SampleRate}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
 
-                    <TextBlock Text="Маршрутов: " FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding ActiveRoutesCount}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="Маршрутов: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ActiveRoutesCount}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
 
-                    <TextBlock Text="Опустошений (xruns): " FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding Underruns}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="Опустошений (xruns): " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Underruns}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
 
-                    <TextBlock Text="Переполнений: " FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding Overruns}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="Переполнений: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Overruns}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
 
-                    <Button Content="↺" ToolTip="Сбросить счетчики XRun" Command="{Binding ResetXrunCountersCommand}" Padding="5,1" FontSize="10"/>
+                    <Button Content="↺" ToolTip="Сбросить счетчики XRun и индикаторы CLIP" Command="{Binding ResetXrunCountersCommand}" Padding="6,1" FontSize="11"/>
                 </StackPanel>
             </Grid>
         </Border>

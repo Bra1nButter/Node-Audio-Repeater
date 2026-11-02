@@ -9,80 +9,8 @@ public sealed partial class MainViewModel
 {
     public void ResolveAutoQualityModes()
     {
-        bool wasSyncing = _isSyncing;
-        _isSyncing = true;
-        try
-        {
-            foreach (var node in Nodes.Where(n => n.IsMixerNode))
-            {
-                if (node.QualityMode == QualityMode.Manual)
-                    continue;
-
-                var incomingSources = Connections
-                    .Where(c => c.TargetPin.OwnerNode == node)
-                    .Select(c => c.SourcePin.OwnerNode)
-                    .ToList();
-
-                if (incomingSources.Count == 0)
-                    continue;
-
-                var sourceFormats = incomingSources
-                    .Select(s => new AudioFormat(
-                        s.SampleRate,
-                        s.BitDepth,
-                        s.Channels,
-                        s.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm))
-                    .ToList();
-
-                var fallback = new AudioFormat(
-                    node.SampleRate,
-                    node.BitDepth,
-                    node.Channels,
-                    node.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm);
-
-                var resolved = _qualityModeResolver.Resolve(node.QualityMode, sourceFormats, fallback);
-                node.SampleRate = resolved.SampleRate;
-                node.BitDepth = resolved.BitDepth;
-                node.Channels = resolved.Channels;
-            }
-
-            foreach (var node in Nodes.Where(n => n.IsOutputDevice))
-            {
-                if (node.QualityMode == QualityMode.Manual)
-                    continue;
-
-                var incomingSources = Connections
-                    .Where(c => c.TargetPin.OwnerNode == node)
-                    .Select(c => c.SourcePin.OwnerNode)
-                    .ToList();
-
-                if (incomingSources.Count == 0)
-                    continue;
-
-                var sourceFormats = incomingSources
-                    .Select(s => new AudioFormat(
-                        s.SampleRate,
-                        s.BitDepth,
-                        s.Channels,
-                        s.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm))
-                    .ToList();
-
-                var fallback = new AudioFormat(
-                    node.SampleRate,
-                    node.BitDepth,
-                    node.Channels,
-                    node.BitDepth == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm);
-
-                var resolved = _qualityModeResolver.Resolve(node.QualityMode, sourceFormats, fallback);
-                node.SampleRate = resolved.SampleRate;
-                node.BitDepth = resolved.BitDepth;
-                node.Channels = resolved.Channels;
-            }
-        }
-        finally
-        {
-            _isSyncing = wasSyncing;
-        }
+        _stateStore.RecalculateGraphState();
+        SyncProjectionsFromStore();
     }
 
     public void ToggleAllSystemDevices()
@@ -110,107 +38,98 @@ public sealed partial class MainViewModel
 
         RefreshDevices();
 
+        bool prevSync = _isSyncing;
         _isSyncing = true;
         int addedInputs = 0;
         int addedOutputs = 0;
 
         try
         {
+            var graph = _stateStore.Graph;
+
             foreach (var capDev in AvailableCaptureDevices)
             {
-                var existing = Nodes.FirstOrDefault(n => n.IsInputDevice && string.Equals(n.DeviceId, capDev.Id, StringComparison.OrdinalIgnoreCase));
+                var existing = graph.Nodes.OfType<InputDeviceNode>()
+                    .FirstOrDefault(n => string.Equals(n.DeviceId, capDev.Id, StringComparison.OrdinalIgnoreCase));
+
                 if (existing == null)
                 {
-                    int idx = Nodes.Count(n => n.IsInputDevice) + 1;
+                    int idx = graph.Nodes.Count(n => n.NodeType == AudioNodeType.InputDevice) + 1;
                     string id = $"in-sys-{idx}";
-                    while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+                    while (graph.GetNode(id) != null)
                         id = $"in-sys-{++idx}";
 
-                    var inNode = new NodeViewModel(id, capDev.Name, AudioNodeType.InputDevice, InputColumnX, 50 + ((idx - 1) * VerticalNodeSpacing))
+                    var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, capDev.DefaultFormat.SampleRate, capDev.DefaultFormat.BitDepth, capDev.DefaultFormat.Channels);
+                    var inNode = new InputDeviceNode(id, capDev.Name, capDev.Id, capDev.Name, capDev.DefaultFormat, cfg)
                     {
-                        DeviceId = capDev.Id,
-                        DeviceDisplayName = capDev.Name,
-                        BufferFrameSize = _masterBufferFrameSize,
-                        SampleRate = capDev.DefaultFormat.SampleRate,
-                        BitDepth = capDev.DefaultFormat.BitDepth,
-                        Channels = capDev.DefaultFormat.Channels,
-                        ExclusiveMode = _enableExclusiveModeByDefault,
-                        QualityMode = QualityMode.AutoBestSource,
+                        PositionX = InputColumnX,
+                        PositionY = 50 + ((idx - 1) * VerticalNodeSpacing),
                         Volume = 1.0f
                     };
-                    AddNodeInternal(inNode);
+                    graph.AddNode(inNode);
                     addedInputs++;
                 }
                 else
                 {
                     existing.Name = capDev.Name;
-                    existing.DeviceDisplayName = capDev.Name;
-                    existing.SampleRate = capDev.DefaultFormat.SampleRate;
-                    existing.BitDepth = capDev.DefaultFormat.BitDepth;
-                    existing.Channels = capDev.DefaultFormat.Channels;
+                    existing.AdapterName = capDev.Name;
+                    existing.DeviceFormat = capDev.DefaultFormat;
                 }
             }
 
-            if (!Nodes.Any(n => n.IsMixerNode))
+            if (!graph.Nodes.OfType<AudioMixerNode>().Any())
             {
-                var mixer = new NodeViewModel("repeater-main", "Узел-Повторитель 1", AudioNodeType.Mixer, MixerColumnX, 50)
+                var mixer = new AudioMixerNode("repeater-main", "Узел-Повторитель 1", 2, AudioFormat.StandardStereo48k)
                 {
-                    BufferFrameSize = _masterBufferFrameSize,
-                    SampleRate = 48000,
-                    BitDepth = 32,
-                    Channels = 2,
+                    PositionX = MixerColumnX,
+                    PositionY = 50,
                     QualityMode = QualityMode.AutoBestSource,
-                    EnableLimiter = true,
+                    EnableSafetyLimiter = true,
                     Volume = 1.0f
                 };
-                AddNodeInternal(mixer);
+                graph.AddNode(mixer);
             }
 
             foreach (var renDev in AvailableRenderDevices)
             {
-                var existing = Nodes.FirstOrDefault(n => n.IsOutputDevice && string.Equals(n.DeviceId, renDev.Id, StringComparison.OrdinalIgnoreCase));
+                var existing = graph.Nodes.OfType<OutputDeviceNode>()
+                    .FirstOrDefault(n => string.Equals(n.DeviceId, renDev.Id, StringComparison.OrdinalIgnoreCase));
+
                 if (existing == null)
                 {
-                    int idx = Nodes.Count(n => n.IsOutputDevice) + 1;
+                    int idx = graph.Nodes.Count(n => n.NodeType == AudioNodeType.OutputDevice) + 1;
                     string id = $"out-sys-{idx}";
-                    while (Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase)))
+                    while (graph.GetNode(id) != null)
                         id = $"out-sys-{++idx}";
 
-                    var outNode = new NodeViewModel(id, renDev.Name, AudioNodeType.OutputDevice, OutputColumnX, 50 + ((idx - 1) * VerticalNodeSpacing))
+                    var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, renDev.DefaultFormat.SampleRate, renDev.DefaultFormat.BitDepth, renDev.DefaultFormat.Channels);
+                    var outNode = new OutputDeviceNode(id, renDev.Name, renDev.Id, renDev.Name, renDev.DefaultFormat, cfg)
                     {
-                        DeviceId = renDev.Id,
-                        DeviceDisplayName = renDev.Name,
-                        BufferFrameSize = _masterBufferFrameSize,
-                        SampleRate = renDev.DefaultFormat.SampleRate,
-                        BitDepth = renDev.DefaultFormat.BitDepth,
-                        Channels = renDev.DefaultFormat.Channels,
-                        ExclusiveMode = _enableExclusiveModeByDefault,
-                        QualityMode = QualityMode.Manual,
+                        PositionX = OutputColumnX,
+                        PositionY = 50 + ((idx - 1) * VerticalNodeSpacing),
                         Volume = 1.0f
                     };
-                    AddNodeInternal(outNode);
+                    graph.AddNode(outNode);
                     addedOutputs++;
                 }
                 else
                 {
                     existing.Name = renDev.Name;
-                    existing.DeviceDisplayName = renDev.Name;
-                    existing.SampleRate = renDev.DefaultFormat.SampleRate;
-                    existing.BitDepth = renDev.DefaultFormat.BitDepth;
-                    existing.Channels = renDev.DefaultFormat.Channels;
+                    existing.AdapterName = renDev.Name;
+                    existing.DeviceFormat = renDev.DefaultFormat;
                 }
             }
 
-            AutoLayoutNodesCore();
+            AutoLayoutDomainNodesCore();
+            _stateStore.RecalculateGraphState();
         }
         finally
         {
-            _isSyncing = false;
+            _isSyncing = prevSync;
         }
 
-        ResolveAutoQualityModes();
+        SyncProjectionsFromStore();
         UpdateDefaultRouteSelections();
-        SyncGraphToDslAndTable();
         ApplyGraphToEngine();
         StatusMessage = $"Отображены все аудиоустройства системы: входов {Nodes.Count(n => n.IsInputDevice)} (+{addedInputs}), выходов {Nodes.Count(n => n.IsOutputDevice)} (+{addedOutputs}).";
     }
@@ -224,90 +143,96 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
         }
 
+        bool prevSync = _isSyncing;
         _isSyncing = true;
         int removedCount = 0;
         try
         {
-            var unconnectedNodes = Nodes
-                .Where(n => !Connections.Any(c => c.SourcePin.OwnerNode == n || c.TargetPin.OwnerNode == n))
+            var graph = _stateStore.Graph;
+            var unconnectedIds = graph.Nodes
+                .Where(n => !graph.GetIncomingLinks(n.Id).Any() && !graph.GetOutgoingLinks(n.Id).Any())
+                .Select(n => n.Id)
                 .ToList();
 
-            foreach (var node in unconnectedNodes)
+            foreach (string id in unconnectedIds)
             {
-                Nodes.Remove(node);
-                removedCount++;
+                if (graph.RemoveNode(id))
+                    removedCount++;
             }
 
-            AutoLayoutNodesCore();
+            AutoLayoutDomainNodesCore();
+            _stateStore.RecalculateGraphState();
         }
         finally
         {
-            _isSyncing = false;
+            _isSyncing = prevSync;
         }
 
-        ResolveAutoQualityModes();
+        SyncProjectionsFromStore();
         UpdateDefaultRouteSelections();
-        OnPropertyChanged(nameof(ActiveRoutesCount));
-        SyncGraphToDslAndTable();
         ApplyGraphToEngine();
         StatusMessage = $"Скрыты неиспользуемые устройства ({removedCount}). Активные узлы со связями сохранены.";
     }
 
     public void AutoLayoutNodes()
     {
+        bool prevSync = _isSyncing;
         _isSyncing = true;
         try
         {
-            AutoLayoutNodesCore();
+            AutoLayoutDomainNodesCore();
         }
         finally
         {
-            _isSyncing = false;
+            _isSyncing = prevSync;
         }
 
-        SyncGraphToDslAndTable();
+        SyncProjectionsFromStore();
         StatusMessage = "Узлы автоматически выровнены по колонкам без перекрытий.";
     }
 
-    private void AutoLayoutNodesCore()
+    private void AutoLayoutDomainNodesCore()
     {
-        var inputs = Nodes.Where(n => n.IsInputDevice).ToList();
-        var mixers = Nodes.Where(n => n.IsMixerNode).ToList();
-        var outputs = Nodes.Where(n => n.IsOutputDevice).ToList();
+        var graph = _stateStore.Graph;
+        var inputs = graph.Nodes.Where(n => n.NodeType == AudioNodeType.InputDevice).ToList();
+        var mixers = graph.Nodes.Where(n => n.NodeType == AudioNodeType.Mixer).ToList();
+        var outputs = graph.Nodes.Where(n => n.NodeType == AudioNodeType.OutputDevice).ToList();
 
         for (int i = 0; i < inputs.Count; i++)
         {
-            inputs[i].X = InputColumnX;
-            inputs[i].Y = 50.0 + (i * VerticalNodeSpacing);
+            inputs[i].PositionX = InputColumnX;
+            inputs[i].PositionY = 50.0 + (i * VerticalNodeSpacing);
         }
 
         for (int i = 0; i < outputs.Count; i++)
         {
-            outputs[i].X = OutputColumnX;
-            outputs[i].Y = 50.0 + (i * VerticalNodeSpacing);
+            outputs[i].PositionX = OutputColumnX;
+            outputs[i].PositionY = 50.0 + (i * VerticalNodeSpacing);
         }
 
         var connectedMixers = mixers
-            .Where(m => Connections.Any(c => c.SourcePin.OwnerNode == m || c.TargetPin.OwnerNode == m))
+            .Where(m => graph.GetIncomingLinks(m.Id).Any() || graph.GetOutgoingLinks(m.Id).Any())
             .ToList();
 
         var unconnectedMixers = mixers
-            .Where(m => !Connections.Any(c => c.SourcePin.OwnerNode == m || c.TargetPin.OwnerNode == m))
+            .Where(m => !graph.GetIncomingLinks(m.Id).Any() && !graph.GetOutgoingLinks(m.Id).Any())
             .ToList();
 
         for (int pass = 0; pass < 3; pass++)
         {
             foreach (var mixer in connectedMixers)
             {
-                var incomingNodes = Connections
-                    .Where(c => c.TargetPin.OwnerNode == mixer)
-                    .Select(c => c.SourcePin.OwnerNode)
+                var incomingNodes = graph.GetIncomingLinks(mixer.Id)
+                    .Select(l => graph.GetNode(l.SourceNodeId))
+                    .Where(n => n != null)
+                    .Cast<AudioNode>()
                     .Distinct()
                     .ToList();
 
-                var outgoingNodes = Connections
-                    .Where(c => c.SourcePin.OwnerNode == mixer)
-                    .Select(c => c.TargetPin.OwnerNode)
+                var outgoingNodes = graph.GetOutgoingLinks(mixer.Id)
+                    .Select(l => graph.GetNode(l.TargetNodeId))
+                    .Where(n => n != null)
+                    .Cast<AudioNode>()
                     .Distinct()
                     .ToList();
 
@@ -316,18 +241,18 @@ public sealed partial class MainViewModel
 
                 if (incomingNodes.Count > 0 && outgoingNodes.Count > 0)
                 {
-                    targetX = (incomingNodes.Average(n => n.X) + outgoingNodes.Average(n => n.X)) * 0.5;
-                    targetY = (incomingNodes.Average(n => n.Y) + outgoingNodes.Average(n => n.Y)) * 0.5;
+                    targetX = (incomingNodes.Average(n => n.PositionX) + outgoingNodes.Average(n => n.PositionX)) * 0.5;
+                    targetY = (incomingNodes.Average(n => n.PositionY) + outgoingNodes.Average(n => n.PositionY)) * 0.5;
                 }
                 else if (incomingNodes.Count > 0)
                 {
                     targetX = MixerColumnX;
-                    targetY = incomingNodes.Average(n => n.Y);
+                    targetY = incomingNodes.Average(n => n.PositionY);
                 }
                 else if (outgoingNodes.Count > 0)
                 {
                     targetX = MixerColumnX;
-                    targetY = outgoingNodes.Average(n => n.Y);
+                    targetY = outgoingNodes.Average(n => n.PositionY);
                 }
                 else
                 {
@@ -335,8 +260,8 @@ public sealed partial class MainViewModel
                     targetY = 50.0;
                 }
 
-                mixer.X = Math.Clamp(targetX, InputColumnX + 220.0, OutputColumnX - 220.0);
-                mixer.Y = Math.Max(50.0, targetY);
+                mixer.PositionX = Math.Clamp(targetX, InputColumnX + 220.0, OutputColumnX - 220.0);
+                mixer.PositionY = Math.Max(50.0, targetY);
             }
         }
 
@@ -349,9 +274,9 @@ public sealed partial class MainViewModel
                 for (int j = i + 1; j < connectedMixers.Count; j++)
                 {
                     var b = connectedMixers[j];
-                    if (Math.Abs(a.X - b.X) < 260.0)
+                    if (Math.Abs(a.PositionX - b.PositionX) < NodeViewModel.NodeCardWidth)
                     {
-                        double dist = b.Y - a.Y;
+                        double dist = b.PositionY - a.PositionY;
                         if (Math.Abs(dist) < VerticalNodeSpacing)
                         {
                             hadOverlap = true;
@@ -360,17 +285,17 @@ public sealed partial class MainViewModel
 
                             if (dist >= 0)
                             {
-                                a.Y -= shift;
-                                b.Y += shift;
+                                a.PositionY -= shift;
+                                b.PositionY += shift;
                             }
                             else
                             {
-                                a.Y += shift;
-                                b.Y -= shift;
+                                a.PositionY += shift;
+                                b.PositionY -= shift;
                             }
 
-                            if (a.Y < 50.0) a.Y = 50.0;
-                            if (b.Y < 50.0) b.Y = 50.0;
+                            if (a.PositionY < 50.0) a.PositionY = 50.0;
+                            if (b.PositionY < 50.0) b.PositionY = 50.0;
                         }
                     }
                 }
@@ -378,31 +303,26 @@ public sealed partial class MainViewModel
             if (!hadOverlap) break;
         }
 
-        double minY = connectedMixers.Select(m => m.Y).DefaultIfEmpty(50.0).Min();
+        double minY = connectedMixers.Select(m => m.PositionY).DefaultIfEmpty(50.0).Min();
         if (minY < 50.0)
         {
             double shiftDown = 50.0 - minY;
             foreach (var m in connectedMixers)
             {
-                m.Y += shiftDown;
+                m.PositionY += shiftDown;
             }
         }
 
         double currentSlotY = 50.0;
         foreach (var unconnected in unconnectedMixers)
         {
-            unconnected.X = MixerColumnX;
-            while (connectedMixers.Any(m => Math.Abs(m.X - MixerColumnX) < 260.0 && Math.Abs(m.Y - currentSlotY) < VerticalNodeSpacing))
+            unconnected.PositionX = MixerColumnX;
+            while (connectedMixers.Any(m => Math.Abs(m.PositionX - MixerColumnX) < NodeViewModel.NodeCardWidth && Math.Abs(m.PositionY - currentSlotY) < VerticalNodeSpacing))
             {
                 currentSlotY += VerticalNodeSpacing;
             }
-            unconnected.Y = currentSlotY;
+            unconnected.PositionY = currentSlotY;
             currentSlotY += VerticalNodeSpacing;
-        }
-
-        foreach (var conn in Connections)
-        {
-            conn.UpdatePositions();
         }
     }
 }

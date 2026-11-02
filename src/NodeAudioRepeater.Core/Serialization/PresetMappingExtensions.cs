@@ -48,7 +48,7 @@ public static class PresetMappingExtensions
                         AudioFormatDto.FromAudioFormat(inNode.DeviceFormat),
                         inNode.StreamConfig.BufferFrameSize,
                         inNode.StreamConfig.ExclusiveMode,
-                        MapQualityModeToDto(inNode.QualityMode),
+                        QualityModeDto.Manual,
                         false
                     ),
                     OutputDeviceNode outNode => (
@@ -59,7 +59,7 @@ public static class PresetMappingExtensions
                         AudioFormatDto.FromAudioFormat(outNode.DeviceFormat),
                         outNode.StreamConfig.BufferFrameSize,
                         outNode.StreamConfig.ExclusiveMode,
-                        MapQualityModeToDto(outNode.QualityMode),
+                        QualityModeDto.Manual,
                         false
                     ),
                     AudioMixerNode mixerNode => (
@@ -167,20 +167,14 @@ public static class PresetMappingExtensions
                     nodeDto.DeviceId ?? Guid.NewGuid().ToString(),
                     adapterName,
                     format,
-                    streamConfig)
-                {
-                    QualityMode = MapQualityModeFromDto(nodeDto.QualityMode)
-                },
+                    streamConfig),
                 NodeTypeDto.OutputDevice => new OutputDeviceNode(
                     nodeDto.Id,
                     nodeDto.Name,
                     nodeDto.DeviceId ?? Guid.NewGuid().ToString(),
                     adapterName,
                     format,
-                    streamConfig)
-                {
-                    QualityMode = MapQualityModeFromDto(nodeDto.QualityMode)
-                },
+                    streamConfig),
                 NodeTypeDto.Mixer => new AudioMixerNode(
                     nodeDto.Id,
                     nodeDto.Name,

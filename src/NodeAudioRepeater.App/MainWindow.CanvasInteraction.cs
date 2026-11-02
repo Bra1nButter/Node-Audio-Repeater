@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using NodeAudioRepeater.App.ViewModels;
 
 namespace NodeAudioRepeater.App;
@@ -21,6 +22,87 @@ public partial class MainWindow
     private Point _panStartTranslate;
 
     private bool _isMinimapDragging;
+
+    private void OnNodeCardLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement cardRoot)
+        {
+            UpdateAllPinOffsetsForCard(cardRoot);
+        }
+    }
+
+    private void OnNodeCardSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is FrameworkElement cardRoot)
+        {
+            UpdateAllPinOffsetsForCard(cardRoot);
+        }
+    }
+
+    private void OnPinSocketLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Ellipse pinEllipse && pinEllipse.DataContext is NodePinViewModel pin)
+        {
+            var cardRoot = FindAncestorByName(pinEllipse, "NodeCardRoot");
+            if (cardRoot != null)
+            {
+                MeasureSinglePinOffset(pinEllipse, cardRoot, pin);
+            }
+        }
+    }
+
+    private static FrameworkElement? FindAncestorByName(DependencyObject? current, string name)
+    {
+        while (current != null)
+        {
+            if (current is FrameworkElement fe && string.Equals(fe.Name, name, StringComparison.Ordinal))
+            {
+                return fe;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private static void UpdateAllPinOffsetsForCard(DependencyObject parent)
+    {
+        var cardRoot = parent as FrameworkElement ?? FindAncestorByName(parent, "NodeCardRoot");
+        if (cardRoot == null) return;
+
+        MeasurePinEllipsesRecursive(cardRoot, cardRoot);
+    }
+
+    private static void MeasurePinEllipsesRecursive(DependencyObject current, FrameworkElement cardRoot)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(current);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(current, i);
+            if (child is Ellipse ellipse && ellipse.DataContext is NodePinViewModel pin)
+            {
+                MeasureSinglePinOffset(ellipse, cardRoot, pin);
+            }
+            else
+            {
+                MeasurePinEllipsesRecursive(child, cardRoot);
+            }
+        }
+    }
+
+    private static void MeasureSinglePinOffset(Ellipse ellipse, FrameworkElement cardRoot, NodePinViewModel pin)
+    {
+        if (!ellipse.IsLoaded || ellipse.ActualWidth <= 0 || ellipse.ActualHeight <= 0)
+            return;
+
+        try
+        {
+            Point center = ellipse.TranslatePoint(new Point(ellipse.ActualWidth * 0.5, ellipse.ActualHeight * 0.5), cardRoot);
+            pin.SetVisualRelativeOffset(center.X, center.Y);
+        }
+        catch
+        {
+        }
+    }
 
     private static bool IsInteractiveChildControl(DependencyObject? source)
     {
@@ -69,14 +151,6 @@ public partial class MainWindow
             _draggedNode.X = Math.Max(0, _nodeStartPos.X + dx);
             _draggedNode.Y = Math.Max(0, _nodeStartPos.Y + dy);
 
-            foreach (var conn in _viewModel.Connections)
-            {
-                if (conn.SourcePin.OwnerNode == _draggedNode || conn.TargetPin.OwnerNode == _draggedNode)
-                {
-                    conn.UpdatePositions();
-                }
-            }
-
             e.Handled = true;
         }
     }
@@ -96,6 +170,12 @@ public partial class MainWindow
     {
         if (sender is FrameworkElement fe && fe.DataContext is NodePinViewModel pin)
         {
+            var cardRoot = FindAncestorByName(fe, "NodeCardRoot");
+            if (cardRoot != null)
+            {
+                UpdateAllPinOffsetsForCard(cardRoot);
+            }
+
             if (_draggedPin == null)
             {
                 _draggedPin = pin;

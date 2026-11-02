@@ -27,7 +27,6 @@ public sealed class OutputDeviceNode : AudioNode
     }
 
     public AudioStreamConfig StreamConfig { get; set; }
-    public QualityMode QualityMode { get; set; } = QualityMode.Manual;
 
     public AudioPin DefaultInputPin { get; }
 
@@ -45,6 +44,6 @@ public sealed class OutputDeviceNode : AudioNode
         _deviceFormat = deviceFormat ?? throw new ArgumentNullException(nameof(deviceFormat));
         StreamConfig = streamConfig ?? throw new ArgumentNullException(nameof(streamConfig));
 
-        DefaultInputPin = AddInputPin("in-0", "Render In", _deviceFormat.Channels, _deviceFormat, allowMultiple: true);
+        DefaultInputPin = AddInputPin("in-0", "Вход", _deviceFormat.Channels, _deviceFormat, allowMultiple: true);
     }
 }

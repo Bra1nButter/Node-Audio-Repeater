@@ -42,7 +42,7 @@ public sealed partial class NodeViewModel
         }
         set
         {
-            if (_hasError) ClearError();
+            if (_hasError && !_isUpdatingFromStore) ClearError();
 
             if (value == null)
             {
@@ -52,7 +52,8 @@ public sealed partial class NodeViewModel
                     _deviceId = string.Empty;
                     OnPropertyChanged(nameof(DeviceId));
                     OnPropertyChanged(nameof(SelectedDevice));
-                    OnChanged?.Invoke();
+                    if (!_isUpdatingFromStore)
+                        OnChanged?.Invoke();
                 }
                 return;
             }
@@ -66,7 +67,8 @@ public sealed partial class NodeViewModel
                 OnPropertyChanged(nameof(DeviceId));
             }
             OnPropertyChanged(nameof(SelectedDevice));
-            OnChanged?.Invoke();
+            if (!_isUpdatingFromStore)
+                OnChanged?.Invoke();
         }
     }
 
@@ -75,7 +77,7 @@ public sealed partial class NodeViewModel
         get => _deviceId;
         set
         {
-            if (_hasError) ClearError();
+            if (_hasError && !_isUpdatingFromStore) ClearError();
             string normalized = value ?? string.Empty;
             if (SetProperty(ref _deviceId, normalized))
             {
@@ -86,7 +88,8 @@ public sealed partial class NodeViewModel
                     DeviceDisplayName = match.Name;
                 }
                 OnPropertyChanged(nameof(SelectedDevice));
-                OnChanged?.Invoke();
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
             }
         }
     }

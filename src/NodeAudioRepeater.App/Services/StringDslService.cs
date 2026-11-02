@@ -45,7 +45,6 @@ public sealed class StringDslService
                     sb.Append(" | Buffer=").Append(inNode.StreamConfig.BufferFrameSize);
                     if (inNode.StreamConfig.ExclusiveMode)
                         sb.Append(" | Excl=True");
-                    sb.Append(" | Quality=").Append(FormatQualityMode(inNode.QualityMode));
                     break;
 
                 case OutputDeviceNode outNode:
@@ -57,7 +56,6 @@ public sealed class StringDslService
                     sb.Append(" | Buffer=").Append(outNode.StreamConfig.BufferFrameSize);
                     if (outNode.StreamConfig.ExclusiveMode)
                         sb.Append(" | Excl=True");
-                    sb.Append(" | Quality=").Append(FormatQualityMode(outNode.QualityMode));
                     break;
 
                 case AudioMixerNode mixerNode:
@@ -77,6 +75,10 @@ public sealed class StringDslService
             if (positions != null && positions.TryGetValue(node.Id, out var pos))
             {
                 sb.Append(" | Pos=(").Append((int)pos.X).Append(',').Append((int)pos.Y).Append(')');
+            }
+            else
+            {
+                sb.Append(" | Pos=(").Append((int)node.PositionX).Append(',').Append((int)node.PositionY).Append(')');
             }
 
             sb.AppendLine();
@@ -280,17 +282,11 @@ public sealed class StringDslService
         AudioNode node;
         if (type.Equals("Input", StringComparison.OrdinalIgnoreCase) || type.Equals("InputDevice", StringComparison.OrdinalIgnoreCase))
         {
-            node = new InputDeviceNode(id, name, deviceId, name, format, config)
-            {
-                QualityMode = explicitQuality ?? QualityMode.AutoBestSource
-            };
+            node = new InputDeviceNode(id, name, deviceId, name, format, config);
         }
         else if (type.Equals("Output", StringComparison.OrdinalIgnoreCase) || type.Equals("OutputDevice", StringComparison.OrdinalIgnoreCase))
         {
-            node = new OutputDeviceNode(id, name, deviceId, name, format, config)
-            {
-                QualityMode = explicitQuality ?? QualityMode.Manual
-            };
+            node = new OutputDeviceNode(id, name, deviceId, name, format, config);
         }
         else
         {

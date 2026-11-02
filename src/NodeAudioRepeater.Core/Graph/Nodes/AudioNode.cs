@@ -6,8 +6,8 @@ namespace NodeAudioRepeater.Core.Graph;
 
 public abstract class AudioNode
 {
-    private readonly List<AudioPin> _inputPins = [];
-    private readonly List<AudioPin> _outputPins = [];
+    protected readonly List<AudioPin> InputPinList = [];
+    protected readonly List<AudioPin> OutputPinList = [];
     private float _volume = 1.0f;
 
     public string Id { get; init; }
@@ -33,8 +33,8 @@ public abstract class AudioNode
 
     public float VolumeDecibels => _volume > 0.00001f ? 20.0f * MathF.Log10(_volume) : -96.0f;
 
-    public IReadOnlyList<AudioPin> InputPins => _inputPins.AsReadOnly();
-    public IReadOnlyList<AudioPin> OutputPins => _outputPins.AsReadOnly();
+    public IReadOnlyList<AudioPin> InputPins => InputPinList.AsReadOnly();
+    public IReadOnlyList<AudioPin> OutputPins => OutputPinList.AsReadOnly();
 
     protected AudioNode(string id, string name)
     {
@@ -46,13 +46,13 @@ public abstract class AudioNode
     {
         if (direction == null || direction == PortDirection.Input)
         {
-            var pin = _inputPins.Find(p => string.Equals(p.Id, pinId, StringComparison.OrdinalIgnoreCase));
+            var pin = InputPinList.Find(p => string.Equals(p.Id, pinId, StringComparison.OrdinalIgnoreCase));
             if (pin != null) return pin;
         }
 
         if (direction == null || direction == PortDirection.Output)
         {
-            var pin = _outputPins.Find(p => string.Equals(p.Id, pinId, StringComparison.OrdinalIgnoreCase));
+            var pin = OutputPinList.Find(p => string.Equals(p.Id, pinId, StringComparison.OrdinalIgnoreCase));
             if (pin != null) return pin;
         }
 
@@ -62,14 +62,14 @@ public abstract class AudioNode
     protected AudioPin AddInputPin(string pinId, string name, int channels = 2, AudioFormat? format = null, bool allowMultiple = true)
     {
         var pin = new AudioPin(pinId, Id, name, PortDirection.Input, channels, format, allowMultiple);
-        _inputPins.Add(pin);
+        InputPinList.Add(pin);
         return pin;
     }
 
     protected AudioPin AddOutputPin(string pinId, string name, int channels = 2, AudioFormat? format = null, bool allowMultiple = true)
     {
         var pin = new AudioPin(pinId, Id, name, PortDirection.Output, channels, format, allowMultiple);
-        _outputPins.Add(pin);
+        OutputPinList.Add(pin);
         return pin;
     }
 
