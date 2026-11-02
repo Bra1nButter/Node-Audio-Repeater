@@ -7,6 +7,9 @@ public sealed partial class NodeViewModel
     private float _peakLevel;
     private float _peakHoldLevel;
     private DateTimeOffset? _peakHoldTimestamp;
+    private DateTimeOffset _lastTextUpdateTime;
+    private double _displayedPeakDb = -96.0;
+    private double _displayedHoldDb = -96.0;
     private bool _isClipping;
 
     private bool _hasError;
@@ -38,8 +41,8 @@ public sealed partial class NodeViewModel
     public double PeakDecibels => LinearToDecibels(_peakLevel);
     public double PeakHoldDecibels => LinearToDecibels(_peakHoldLevel);
 
-    public string PeakDbText => _peakLevel <= 0.0001f ? "-∞ dB" : $"{PeakDecibels:+0.0;-0.0;0.0} dB";
-    public string PeakHoldDbText => _peakHoldLevel <= 0.0001f ? "Пик: -∞ dB" : $"Пик: {PeakHoldDecibels:+0.0;-0.0;0.0} dB";
+    public string PeakDbText => _displayedPeakDb <= -48.0 ? " -∞ dB" : $"{_displayedPeakDb,5:0.0} dB";
+    public string PeakHoldDbText => _displayedHoldDb <= -48.0 ? "Пик:  -∞ dB" : $"Пик:{_displayedHoldDb,5:0.0} dB";
 
     public double PeakLevelWidth => DecibelsToNormalizedMeterRatio(PeakDecibels) * PeakMeterTrackWidth;
     public double PeakLevelWidthPercent => DecibelsToNormalizedMeterRatio(PeakDecibels) * 100.0;
@@ -79,13 +82,26 @@ public sealed partial class NodeViewModel
         if (levelChanged)
         {
             OnPropertyChanged(nameof(PeakDecibels));
-            OnPropertyChanged(nameof(PeakDbText));
             OnPropertyChanged(nameof(PeakLevelWidth));
             OnPropertyChanged(nameof(PeakLevelWidthPercent));
         }
 
-        if (holdChanged)
+        double currentDb = PeakDecibels;
+        double holdDb = PeakHoldDecibels;
+        bool shouldRefreshText = (now - _lastTextUpdateTime).TotalMilliseconds >= 85.0 ||
+                                 (safeValue == 0f && _displayedPeakDb > -48.0) ||
+                                 Math.Abs(currentDb - _displayedPeakDb) >= 1.5;
+
+        if (shouldRefreshText && Math.Abs(currentDb - _displayedPeakDb) >= 0.2)
         {
+            _displayedPeakDb = currentDb;
+            _lastTextUpdateTime = now;
+            OnPropertyChanged(nameof(PeakDbText));
+        }
+
+        if (holdChanged || Math.Abs(holdDb - _displayedHoldDb) >= 0.2)
+        {
+            _displayedHoldDb = holdDb;
             OnPropertyChanged(nameof(PeakHoldLevel));
             OnPropertyChanged(nameof(PeakHoldDecibels));
             OnPropertyChanged(nameof(PeakHoldDbText));
@@ -98,6 +114,8 @@ public sealed partial class NodeViewModel
     {
         _peakHoldLevel = 0f;
         _peakHoldTimestamp = null;
+        _displayedPeakDb = -96.0;
+        _displayedHoldDb = -96.0;
         IsClipping = false;
         SetProperty(ref _peakLevel, 0f, nameof(PeakLevel));
         OnPropertyChanged(nameof(PeakDecibels));
@@ -152,6 +170,21 @@ public sealed partial class NodeViewModel
         }
     }
 
+    /// <summary>
+    /// Always-visible fixed-height status text so the node card height never jumps when XRuns occur.
+    /// </summary>
+    public string StatusBannerText
+    {
+        get
+        {
+            if (_hasError)
+                return $"✖ {_errorMessage ?? "Ошибка аудиоузла"}";
+            if (_hasXrunWarning)
+                return $"⚠ XRun: опуст. {_nodeUnderruns} | переполн. {_nodeOverruns}";
+            return $"Опуст.: {_nodeUnderruns}  |  Переполн.: {_nodeOverruns}";
+        }
+    }
+
     public void SetError(string? message)
     {
         if (string.IsNullOrWhiteSpace(message))
@@ -184,8 +217,8 @@ public sealed partial class NodeViewModel
         long safeOverruns = Math.Max(0, overruns);
         long total = safeUnderruns + safeOverruns;
 
-        SetProperty(ref _nodeUnderruns, safeUnderruns, nameof(NodeUnderruns));
-        SetProperty(ref _nodeOverruns, safeOverruns, nameof(NodeOverruns));
+        bool uChanged = SetProperty(ref _nodeUnderruns, safeUnderruns, nameof(NodeUnderruns));
+        bool oChanged = SetProperty(ref _nodeOverruns, safeOverruns, nameof(NodeOverruns));
 
         if (total > _lastObservedTotalXruns)
         {
@@ -198,6 +231,7 @@ public sealed partial class NodeViewModel
             else
             {
                 OnPropertyChanged(nameof(AlertBannerText));
+                OnPropertyChanged(nameof(StatusBannerText));
             }
         }
         else if (total < _lastObservedTotalXruns)
@@ -215,6 +249,11 @@ public sealed partial class NodeViewModel
                 ClearXrunWarning();
             }
         }
+
+        if (uChanged || oChanged)
+        {
+            OnPropertyChanged(nameof(StatusBannerText));
+        }
     }
 
     public void ClearXrunWarning()
@@ -223,6 +262,10 @@ public sealed partial class NodeViewModel
         if (SetProperty(ref _hasXrunWarning, false, nameof(HasXrunWarning)))
         {
             NotifyAlertStateChanged();
+        }
+        else
+        {
+            OnPropertyChanged(nameof(StatusBannerText));
         }
     }
 
@@ -234,6 +277,7 @@ public sealed partial class NodeViewModel
         ResetPeakAndClip();
         ClearXrunWarning();
         ClearError();
+        OnPropertyChanged(nameof(StatusBannerText));
     }
 
     private void NotifyAlertStateChanged()
@@ -241,6 +285,7 @@ public sealed partial class NodeViewModel
         OnPropertyChanged(nameof(AlertState));
         OnPropertyChanged(nameof(HasAnyAlert));
         OnPropertyChanged(nameof(AlertBannerText));
+        OnPropertyChanged(nameof(StatusBannerText));
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(ErrorMessage));
         OnPropertyChanged(nameof(HasXrunWarning));

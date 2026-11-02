@@ -96,7 +96,7 @@ public sealed class GraphExecutionPlan : IDisposable
         _resamplers.TryGetValue(entityId, out resampler);
 
     public float GetNodePeakLevel(string nodeId) =>
-        _nodeVolumeSteps.TryGetValue(nodeId, out var step) ? step.LastPeak : 0f;
+        _nodeVolumeSteps.TryGetValue(nodeId, out var step) ? step.ConsumePeak() : 0f;
 
     public LockFreeSpscRingBuffer<float>? GetCaptureBuffer(string nodeId) =>
         _captureBuffers.GetValueOrDefault(nodeId);

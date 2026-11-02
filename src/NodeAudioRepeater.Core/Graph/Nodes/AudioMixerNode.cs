@@ -137,7 +137,7 @@ public sealed class AudioMixerNode : AudioNode
             if (!retainedInputs.Any(p => string.Equals(p.Id, inId, StringComparison.OrdinalIgnoreCase)))
             {
                 AdvanceCounterIfNumeric(inId, "in-", ref _nextInputPinId);
-                retainedInputs.Add(new AudioPin(inId, Id, "Вход", PortDirection.Input, ch, _busFormat, allowMultiple: true));
+                retainedInputs.Add(new AudioPin(inId, Id, "Вход", PortDirection.Input, ch, _busFormat, allowMultipleConnections: true));
             }
         }
 
@@ -145,7 +145,7 @@ public sealed class AudioMixerNode : AudioNode
         if (existingFreeInput == null)
         {
             string newInId = AllocateNextPinId("in-", ref _nextInputPinId, retainedInputs);
-            existingFreeInput = new AudioPin(newInId, Id, "Вход", PortDirection.Input, ch, _busFormat, allowMultiple: true);
+            existingFreeInput = new AudioPin(newInId, Id, "Вход", PortDirection.Input, ch, _busFormat, allowMultipleConnections: true);
         }
         retainedInputs.Add(existingFreeInput);
 
@@ -182,7 +182,7 @@ public sealed class AudioMixerNode : AudioNode
             if (!retainedOutputs.Any(p => string.Equals(p.Id, outId, StringComparison.OrdinalIgnoreCase)))
             {
                 AdvanceCounterIfNumeric(outId, "out-", ref _nextOutputPinId);
-                retainedOutputs.Add(new AudioPin(outId, Id, "Выход", PortDirection.Output, ch, _busFormat, allowMultiple: true));
+                retainedOutputs.Add(new AudioPin(outId, Id, "Выход", PortDirection.Output, ch, _busFormat, allowMultipleConnections: true));
             }
         }
 
@@ -190,7 +190,7 @@ public sealed class AudioMixerNode : AudioNode
         if (existingFreeOutput == null)
         {
             string newOutId = AllocateNextPinId("out-", ref _nextOutputPinId, retainedOutputs);
-            existingFreeOutput = new AudioPin(newOutId, Id, "Выход", PortDirection.Output, ch, _busFormat, allowMultiple: true);
+            existingFreeOutput = new AudioPin(newOutId, Id, "Выход", PortDirection.Output, ch, _busFormat, allowMultipleConnections: true);
         }
         retainedOutputs.Add(existingFreeOutput);
 

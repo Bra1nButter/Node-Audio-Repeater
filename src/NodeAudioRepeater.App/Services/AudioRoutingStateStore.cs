@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Graph;
@@ -7,16 +6,24 @@ using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.App.Services;
 
+public enum RoutingMutationKind
+{
+    TopologyOrFormatChanged = 0,
+    GainOrMuteChanged = 1,
+    MetadataOrLayoutChanged = 2
+}
+
 /// <summary>
 /// Central hidden Single Source of Truth (SSoT) for the routing system.
-/// Both the Node Graph Canvas View and the String/Table Studio View are reactive reflections of this store.
+/// Distinguishes structural/format mutations from gain/mute or layout updates
+/// so the audio engine only recompiles RCU plans when topology or formats actually change.
 /// </summary>
 public sealed class AudioRoutingStateStore
 {
     private readonly QualityModeResolver _qualityModeResolver = new();
     private AudioRoutingGraphModel _graph = new();
 
-    public event EventHandler? StateChanged;
+    public event EventHandler<RoutingMutationKind>? StateChanged;
 
     public AudioRoutingGraphModel Graph => _graph;
 
@@ -25,13 +32,13 @@ public sealed class AudioRoutingStateStore
         ArgumentNullException.ThrowIfNull(newGraph);
         _graph = newGraph;
         RecalculateGraphState();
-        NotifyStateChanged();
+        NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
     }
 
     public void Clear()
     {
         _graph.Clear();
-        NotifyStateChanged();
+        NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
     }
 
     public void AddNode(AudioNode node)
@@ -39,7 +46,7 @@ public sealed class AudioRoutingStateStore
         ArgumentNullException.ThrowIfNull(node);
         _graph.AddNode(node);
         RecalculateGraphState();
-        NotifyStateChanged();
+        NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
     }
 
     public bool RemoveNode(string nodeId)
@@ -47,7 +54,7 @@ public sealed class AudioRoutingStateStore
         if (_graph.RemoveNode(nodeId))
         {
             RecalculateGraphState();
-            NotifyStateChanged();
+            NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
             return true;
         }
         return false;
@@ -69,7 +76,7 @@ public sealed class AudioRoutingStateStore
         if (links.Count > 0)
         {
             RecalculateGraphState();
-            NotifyStateChanged();
+            NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
         }
         return links.Count;
     }
@@ -94,7 +101,7 @@ public sealed class AudioRoutingStateStore
         }
 
         RecalculateGraphState();
-        NotifyStateChanged();
+        NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
         return link;
     }
 
@@ -103,13 +110,13 @@ public sealed class AudioRoutingStateStore
         if (_graph.Disconnect(linkId))
         {
             RecalculateGraphState();
-            NotifyStateChanged();
+            NotifyStateChanged(RoutingMutationKind.TopologyOrFormatChanged);
             return true;
         }
         return false;
     }
 
-    public void UpdateNodeFromViewModel(
+    public RoutingMutationKind UpdateNodeFromViewModel(
         string nodeId,
         string name,
         double x,
@@ -128,12 +135,15 @@ public sealed class AudioRoutingStateStore
         bool notify = true)
     {
         var node = _graph.GetNode(nodeId);
-        if (node == null) return;
+        if (node == null) return RoutingMutationKind.MetadataOrLayoutChanged;
+
+        float clampedVol = Math.Clamp(volume, 0.0f, 2.0f);
+        bool gainOrMuteChanged = Math.Abs(node.Volume - clampedVol) > 1e-5f || node.IsMuted != isMuted;
 
         node.Name = name;
         node.PositionX = x;
         node.PositionY = y;
-        node.Volume = Math.Clamp(volume, 0.0f, 2.0f);
+        node.Volume = clampedVol;
         node.IsMuted = isMuted;
 
         int safeRate = sampleRate > 0 ? sampleRate : 48000;
@@ -143,34 +153,68 @@ public sealed class AudioRoutingStateStore
         var encoding = safeBits == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
         var format = new AudioFormat(safeRate, safeBits, safeCh, encoding);
 
+        bool formatOrHardwareChanged = false;
+
         switch (node)
         {
             case InputDeviceNode inNode:
+                string newInAdapter = string.IsNullOrWhiteSpace(deviceDisplayName) ? name : deviceDisplayName;
+                if (!string.Equals(inNode.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) ||
+                    !Equals(inNode.DeviceFormat, format) ||
+                    inNode.StreamConfig.BufferFrameSize != safeBuf ||
+                    inNode.StreamConfig.ExclusiveMode != exclusiveMode)
+                {
+                    formatOrHardwareChanged = true;
+                }
                 inNode.DeviceId = deviceId;
-                inNode.AdapterName = string.IsNullOrWhiteSpace(deviceDisplayName) ? name : deviceDisplayName;
+                inNode.AdapterName = newInAdapter;
                 inNode.DeviceFormat = format;
                 inNode.StreamConfig = new AudioStreamConfig(safeBuf, exclusiveMode, safeRate, safeBits, safeCh);
                 break;
 
             case OutputDeviceNode outNode:
+                string newOutAdapter = string.IsNullOrWhiteSpace(deviceDisplayName) ? name : deviceDisplayName;
+                if (!string.Equals(outNode.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) ||
+                    !Equals(outNode.DeviceFormat, format) ||
+                    outNode.StreamConfig.BufferFrameSize != safeBuf ||
+                    outNode.StreamConfig.ExclusiveMode != exclusiveMode)
+                {
+                    formatOrHardwareChanged = true;
+                }
                 outNode.DeviceId = deviceId;
-                outNode.AdapterName = string.IsNullOrWhiteSpace(deviceDisplayName) ? name : deviceDisplayName;
+                outNode.AdapterName = newOutAdapter;
                 outNode.DeviceFormat = format;
                 outNode.StreamConfig = new AudioStreamConfig(safeBuf, exclusiveMode, safeRate, safeBits, safeCh);
                 break;
 
             case AudioMixerNode mixerNode:
+                if (mixerNode.QualityMode != qualityMode ||
+                    mixerNode.EnableSafetyLimiter != enableLimiter ||
+                    !Equals(mixerNode.BusFormat, format))
+                {
+                    formatOrHardwareChanged = true;
+                }
                 mixerNode.QualityMode = qualityMode;
                 mixerNode.EnableSafetyLimiter = enableLimiter;
                 mixerNode.BusFormat = format;
                 break;
         }
 
-        RecalculateGraphState();
+        if (formatOrHardwareChanged)
+        {
+            RecalculateGraphState();
+        }
+
+        var kind = formatOrHardwareChanged
+            ? RoutingMutationKind.TopologyOrFormatChanged
+            : (gainOrMuteChanged ? RoutingMutationKind.GainOrMuteChanged : RoutingMutationKind.MetadataOrLayoutChanged);
+
         if (notify)
         {
-            NotifyStateChanged();
+            NotifyStateChanged(kind);
         }
+
+        return kind;
     }
 
     public void UpdateLinkParameters(string linkId, float volume, bool isMuted)
@@ -180,13 +224,9 @@ public sealed class AudioRoutingStateStore
 
         link.Volume = Math.Clamp(volume, 0.0f, 2.0f);
         link.IsMuted = isMuted;
-        NotifyStateChanged();
+        NotifyStateChanged(RoutingMutationKind.GainOrMuteChanged);
     }
 
-    /// <summary>
-    /// Resolves automatic quality modes ONLY for Repeater (AudioMixerNode) nodes in topological order,
-    /// enforces dynamic (X occupied + 1 free) pins on Repeaters, and refreshes conversion metadata.
-    /// </summary>
     public void RecalculateGraphState()
     {
         var topo = _graph.GetTopologicalOrder();
@@ -223,8 +263,8 @@ public sealed class AudioRoutingStateStore
         _ => AudioFormat.StandardStereo48k
     };
 
-    public void NotifyStateChanged()
+    public void NotifyStateChanged(RoutingMutationKind kind = RoutingMutationKind.TopologyOrFormatChanged)
     {
-        StateChanged?.Invoke(this, EventArgs.Empty);
+        StateChanged?.Invoke(this, kind);
     }
 }

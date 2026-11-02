@@ -71,9 +71,14 @@ public sealed partial class MainViewModel
                 }
                 else
                 {
-                    existing.Name = capDev.Name;
                     existing.AdapterName = capDev.Name;
                     existing.DeviceFormat = capDev.DefaultFormat;
+                    existing.StreamConfig = new AudioStreamConfig(
+                        existing.StreamConfig.BufferFrameSize,
+                        existing.StreamConfig.ExclusiveMode,
+                        capDev.DefaultFormat.SampleRate,
+                        capDev.DefaultFormat.BitDepth,
+                        capDev.DefaultFormat.Channels);
                 }
             }
 
@@ -114,9 +119,14 @@ public sealed partial class MainViewModel
                 }
                 else
                 {
-                    existing.Name = renDev.Name;
                     existing.AdapterName = renDev.Name;
                     existing.DeviceFormat = renDev.DefaultFormat;
+                    existing.StreamConfig = new AudioStreamConfig(
+                        existing.StreamConfig.BufferFrameSize,
+                        existing.StreamConfig.ExclusiveMode,
+                        renDev.DefaultFormat.SampleRate,
+                        renDev.DefaultFormat.BitDepth,
+                        renDev.DefaultFormat.Channels);
                 }
             }
 
@@ -129,6 +139,7 @@ public sealed partial class MainViewModel
         }
 
         SyncProjectionsFromStore();
+        ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
         ApplyGraphToEngine();
         StatusMessage = $"Отображены все аудиоустройства системы: входов {Nodes.Count(n => n.IsInputDevice)} (+{addedInputs}), выходов {Nodes.Count(n => n.IsOutputDevice)} (+{addedOutputs}).";
@@ -169,6 +180,7 @@ public sealed partial class MainViewModel
         }
 
         SyncProjectionsFromStore();
+        ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
         ApplyGraphToEngine();
         StatusMessage = $"Скрыты неиспользуемые устройства ({removedCount}). Активные узлы со связями сохранены.";
@@ -188,7 +200,16 @@ public sealed partial class MainViewModel
         }
 
         SyncProjectionsFromStore();
+        ExpandCanvasToFitNodes();
         StatusMessage = "Узлы автоматически выровнены по колонкам без перекрытий.";
+    }
+
+    private void ExpandCanvasToFitNodes()
+    {
+        double maxY = Nodes.Select(n => n.Y).DefaultIfEmpty(50.0).Max();
+        double maxX = Nodes.Select(n => n.X).DefaultIfEmpty(OutputColumnX).Max();
+        CanvasHeight = Math.Max(LogicalCanvasHeight, maxY + 420.0);
+        CanvasWidth = Math.Max(LogicalCanvasWidth, maxX + 450.0);
     }
 
     private void AutoLayoutDomainNodesCore()

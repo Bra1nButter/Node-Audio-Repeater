@@ -29,10 +29,7 @@ public sealed partial class NodeViewModel
             if (match != null)
                 return match;
 
-            if (AvailableDevices.Count == 0 &&
-                AvailableCaptureDevices.Count == 0 &&
-                AvailableRenderDevices.Count == 0 &&
-                _selectedDevice != null &&
+            if (_selectedDevice != null &&
                 string.Equals(_selectedDevice.Id, _deviceId, StringComparison.OrdinalIgnoreCase))
             {
                 return _selectedDevice;
@@ -42,26 +39,34 @@ public sealed partial class NodeViewModel
         }
         set
         {
-            if (_hasError && !_isUpdatingFromStore) ClearError();
-
-            if (value == null)
-            {
-                _selectedDevice = null;
-                if (!string.IsNullOrEmpty(_deviceId))
-                {
-                    _deviceId = string.Empty;
-                    OnPropertyChanged(nameof(DeviceId));
-                    OnPropertyChanged(nameof(SelectedDevice));
-                    if (!_isUpdatingFromStore)
-                        OnChanged?.Invoke();
-                }
+            if (_isSyncingDevices)
                 return;
-            }
+
+            // Ignore null assignments triggered by WPF ComboBox when ItemsSource is refreshed or re-bound
+            if (value == null)
+                return;
+
+            if (_hasError && !_isUpdatingFromStore) ClearError();
 
             _selectedDevice = value;
             bool idChanged = !string.Equals(_deviceId, value.Id, StringComparison.Ordinal);
             _deviceId = value.Id;
             DeviceDisplayName = value.Name;
+
+            // Apply authentic Windows system format of the selected hardware endpoint
+            if (IsDeviceNode && value.DefaultFormat != null)
+            {
+                _sampleRate = value.DefaultFormat.SampleRate;
+                _bitDepth = value.DefaultFormat.BitDepth;
+                _channels = value.DefaultFormat.Channels;
+                OnPropertyChanged(nameof(SampleRate));
+                OnPropertyChanged(nameof(BitDepth));
+                OnPropertyChanged(nameof(Channels));
+                OnPropertyChanged(nameof(ChannelsText));
+                OnPropertyChanged(nameof(FormatSummaryText));
+                OnPropertyChanged(nameof(LatencyMsText));
+            }
+
             if (idChanged)
             {
                 OnPropertyChanged(nameof(DeviceId));
@@ -86,6 +91,18 @@ public sealed partial class NodeViewModel
                 if (match != null)
                 {
                     DeviceDisplayName = match.Name;
+                    if (IsDeviceNode && match.DefaultFormat != null && !_isUpdatingFromStore)
+                    {
+                        _sampleRate = match.DefaultFormat.SampleRate;
+                        _bitDepth = match.DefaultFormat.BitDepth;
+                        _channels = match.DefaultFormat.Channels;
+                        OnPropertyChanged(nameof(SampleRate));
+                        OnPropertyChanged(nameof(BitDepth));
+                        OnPropertyChanged(nameof(Channels));
+                        OnPropertyChanged(nameof(ChannelsText));
+                        OnPropertyChanged(nameof(FormatSummaryText));
+                        OnPropertyChanged(nameof(LatencyMsText));
+                    }
                 }
                 OnPropertyChanged(nameof(SelectedDevice));
                 if (!_isUpdatingFromStore)
@@ -108,16 +125,16 @@ public sealed partial class NodeViewModel
         _isSyncingDevices = true;
         try
         {
-            ReplaceCollectionItems(AvailableCaptureDevices, captureDevices);
-            ReplaceCollectionItems(AvailableRenderDevices, renderDevices);
+            ReplaceCollectionItemsDifferential(AvailableCaptureDevices, captureDevices);
+            ReplaceCollectionItemsDifferential(AvailableRenderDevices, renderDevices);
 
             if (IsInputDevice)
             {
-                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
+                ReplaceCollectionItemsDifferential(AvailableDevices, AvailableCaptureDevices);
             }
             else if (IsOutputDevice)
             {
-                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
+                ReplaceCollectionItemsDifferential(AvailableDevices, AvailableRenderDevices);
             }
             else
             {
@@ -125,10 +142,25 @@ public sealed partial class NodeViewModel
             }
 
             var match = FindMatchingDevice(_deviceId);
-            _selectedDevice = match;
-            if (match != null && string.IsNullOrWhiteSpace(_deviceDisplayName))
+            if (match != null)
             {
-                DeviceDisplayName = match.Name;
+                _selectedDevice = match;
+                if (string.IsNullOrWhiteSpace(_deviceDisplayName))
+                {
+                    DeviceDisplayName = match.Name;
+                }
+                if (IsDeviceNode && match.DefaultFormat != null)
+                {
+                    _sampleRate = match.DefaultFormat.SampleRate;
+                    _bitDepth = match.DefaultFormat.BitDepth;
+                    _channels = match.DefaultFormat.Channels;
+                    OnPropertyChanged(nameof(SampleRate));
+                    OnPropertyChanged(nameof(BitDepth));
+                    OnPropertyChanged(nameof(Channels));
+                    OnPropertyChanged(nameof(ChannelsText));
+                    OnPropertyChanged(nameof(FormatSummaryText));
+                    OnPropertyChanged(nameof(LatencyMsText));
+                }
             }
             OnPropertyChanged(nameof(SelectedDevice));
         }
@@ -146,11 +178,11 @@ public sealed partial class NodeViewModel
         {
             if (IsInputDevice)
             {
-                ReplaceCollectionItems(AvailableCaptureDevices, AvailableDevices);
+                ReplaceCollectionItemsDifferential(AvailableCaptureDevices, AvailableDevices);
             }
             else if (IsOutputDevice)
             {
-                ReplaceCollectionItems(AvailableRenderDevices, AvailableDevices);
+                ReplaceCollectionItemsDifferential(AvailableRenderDevices, AvailableDevices);
             }
 
             var match = FindMatchingDevice(_deviceId);
@@ -176,7 +208,7 @@ public sealed partial class NodeViewModel
         {
             if (IsInputDevice)
             {
-                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
+                ReplaceCollectionItemsDifferential(AvailableDevices, AvailableCaptureDevices);
                 var match = FindMatchingDevice(_deviceId);
                 if (match != null)
                 {
@@ -201,7 +233,7 @@ public sealed partial class NodeViewModel
         {
             if (IsOutputDevice)
             {
-                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
+                ReplaceCollectionItemsDifferential(AvailableDevices, AvailableRenderDevices);
                 var match = FindMatchingDevice(_deviceId);
                 if (match != null)
                 {
@@ -225,9 +257,9 @@ public sealed partial class NodeViewModel
         try
         {
             if (IsInputDevice)
-                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
+                ReplaceCollectionItemsDifferential(AvailableDevices, AvailableCaptureDevices);
             else if (IsOutputDevice)
-                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
+                ReplaceCollectionItemsDifferential(AvailableDevices, AvailableRenderDevices);
             else
                 AvailableDevices.Clear();
 
@@ -239,15 +271,48 @@ public sealed partial class NodeViewModel
         }
     }
 
-    private static void ReplaceCollectionItems(
+    /// <summary>
+    /// Updates target collection without calling Clear() so WPF ComboBox never loses its SelectedItem.
+    /// </summary>
+    private static void ReplaceCollectionItemsDifferential(
         ObservableCollection<AudioDeviceInfo> target,
         IEnumerable<AudioDeviceInfo> source)
     {
         var list = source?.ToList() ?? [];
-        target.Clear();
-        foreach (var item in list)
+        var sourceIds = new HashSet<string>(list.Select(d => d.Id), StringComparer.OrdinalIgnoreCase);
+
+        for (int i = target.Count - 1; i >= 0; i--)
         {
-            target.Add(item);
+            if (!sourceIds.Contains(target[i].Id))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var item = list[i];
+            var existingIdx = -1;
+            for (int j = 0; j < target.Count; j++)
+            {
+                if (string.Equals(target[j].Id, item.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingIdx = j;
+                    break;
+                }
+            }
+
+            if (existingIdx < 0)
+            {
+                if (i <= target.Count)
+                    target.Insert(i, item);
+                else
+                    target.Add(item);
+            }
+            else if (!Equals(target[existingIdx], item))
+            {
+                target[existingIdx] = item;
+            }
         }
     }
 

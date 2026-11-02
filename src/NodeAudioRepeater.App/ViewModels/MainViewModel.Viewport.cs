@@ -4,6 +4,34 @@ namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    public double CanvasWidth
+    {
+        get => _canvasWidth;
+        set
+        {
+            double safe = Math.Max(LogicalCanvasWidth, value);
+            if (SetProperty(ref _canvasWidth, safe))
+            {
+                OnPropertyChanged(nameof(MinimapCanvasWidth));
+                NotifyMinimapViewportChanged();
+            }
+        }
+    }
+
+    public double CanvasHeight
+    {
+        get => _canvasHeight;
+        set
+        {
+            double safe = Math.Max(LogicalCanvasHeight, value);
+            if (SetProperty(ref _canvasHeight, safe))
+            {
+                OnPropertyChanged(nameof(MinimapCanvasHeight));
+                NotifyMinimapViewportChanged();
+            }
+        }
+    }
+
     public double CanvasScale
     {
         get => _canvasScale;
@@ -144,8 +172,8 @@ public sealed partial class MainViewModel
         }
     }
 
-    public double MinimapCanvasWidth => LogicalCanvasWidth * MinimapScale;
-    public double MinimapCanvasHeight => LogicalCanvasHeight * MinimapScale;
+    public double MinimapCanvasWidth => _canvasWidth * MinimapScale;
+    public double MinimapCanvasHeight => _canvasHeight * MinimapScale;
 
     public double MinimapViewportLeft
     {
@@ -256,7 +284,17 @@ public sealed partial class MainViewModel
         if (_isInteractiveDragging)
         {
             _isInteractiveDragging = false;
-            SyncGraphToDslAndTable();
+            var positions = Nodes.ToDictionary(n => n.Id, n => (n.X, n.Y), StringComparer.OrdinalIgnoreCase);
+            _isSyncing = true;
+            try
+            {
+                DslText = _dslService.FormatGraphToDsl(_stateStore.Graph, positions);
+                _hasUnappliedDslEdits = false;
+            }
+            finally
+            {
+                _isSyncing = false;
+            }
         }
     }
 }

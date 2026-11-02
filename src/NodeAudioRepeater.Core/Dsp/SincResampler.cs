@@ -1,18 +1,19 @@
 using System;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 
 namespace NodeAudioRepeater.Core.Dsp;
 
 /// <summary>
 /// High-fidelity polyphase Kaiser-windowed sinc resampler with AVX2/SIMD acceleration,
-/// DC unity gain normalization per phase row, and zero allocations during streaming.
-/// Split across:
-/// - SincResampler.cs (Streaming state & processing)
-/// - SincResampler.FilterDesign.cs (Kaiser filter synthesis & SIMD dot-product kernels)
+/// cached filter tables, compact staging buffers, and zero allocations during streaming.
 /// </summary>
 public sealed partial class SincResampler : ISincResampler
 {
-    private const int DefaultStagingCapacity = 16384;
+    private const int DefaultStagingCapacity = 2048;
+
+    private static readonly ConcurrentDictionary<(int Phases, int Taps, int BetaScaled, int CutoffScaled), float[]> FilterCache = new();
+
     private readonly ResamplerConfig _config;
     private readonly float[] _filterTable;
     private readonly float[][] _staging;
@@ -53,7 +54,19 @@ public sealed partial class SincResampler : ISincResampler
 
         _config = config;
         _currentRatio = NominalRatio;
-        _filterTable = GenerateKaiserPolyphaseFilter(config);
+
+        double ratio = Math.Min(1.0, (double)config.TargetSampleRate / config.SourceSampleRate);
+        var cacheKey = (
+            config.Phases,
+            config.TapsPerPhase,
+            (int)Math.Round(config.KaiserBeta * 1000),
+            (int)Math.Round(ratio * config.CutoffRatio * 100000));
+
+        if (FilterCache.Count > 32)
+        {
+            FilterCache.Clear();
+        }
+        _filterTable = FilterCache.GetOrAdd(cacheKey, _ => GenerateKaiserPolyphaseFilter(config));
 
         _staging = new float[config.Channels][];
         for (int c = 0; c < config.Channels; c++)
@@ -240,7 +253,7 @@ public sealed partial class SincResampler : ISincResampler
     private void EnsureStagingCapacity(int required)
     {
         if (required <= _staging[0].Length) return;
-        int newCapacity = Math.Max(required + 1024, _staging[0].Length * 2);
+        int newCapacity = Math.Max(required + 512, _staging[0].Length * 2);
         for (int c = 0; c < _config.Channels; c++)
         {
             Array.Resize(ref _staging[c], newCapacity);

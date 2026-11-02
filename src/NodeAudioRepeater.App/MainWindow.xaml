@@ -127,7 +127,9 @@
                   MouseMove="OnViewportMouseMove"
                   MouseUp="OnViewportMouseUp">
 
-                <Canvas x:Name="GraphCanvas" Width="2600" Height="2000"
+                <Canvas x:Name="GraphCanvas"
+                        Width="{Binding CanvasWidth}"
+                        Height="{Binding CanvasHeight}"
                         HorizontalAlignment="Left" VerticalAlignment="Top"
                         MouseDown="OnCanvasMouseDown"
                         MouseMove="OnCanvasMouseMove"
@@ -219,7 +221,7 @@
                           IsHitTestVisible="False"
                           Visibility="Collapsed"/>
 
-                    <!-- Nodes (Cards) with Crisp Vector Text & Echo Pulse Effect -->
+                    <!-- Nodes (Cards) -->
                     <ItemsControl ItemsSource="{Binding Nodes}" Panel.ZIndex="5">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -275,7 +277,7 @@
                                         </Border.Effect>
                                     </Border>
 
-                                    <!-- Main Vector Node Card (No Bitmap Effect on Content Tree -> 100% Razor Sharp Text) -->
+                                    <!-- Main Vector Node Card -->
                                     <Border x:Name="NodeCardBorder"
                                             Width="292"
                                             Background="{StaticResource CardBrush}"
@@ -304,14 +306,14 @@
                                         <Grid Margin="11">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto"/> <!-- 0: Header -->
-                                                <RowDefinition Height="Auto"/> <!-- 1: Alert Banner -->
+                                                <RowDefinition Height="24"/>   <!-- 1: Fixed-Height Status / XRun / Error Row (NO LAYOUT JITTER!) -->
                                                 <RowDefinition Height="Auto"/> <!-- 2: dB VU Meter + Scale + Peak Hold + Clip -->
                                                 <RowDefinition Height="Auto"/> <!-- 3: Dynamic Input/Output Pins -->
                                                 <RowDefinition Height="Auto"/> <!-- 4: Controls -->
                                             </Grid.RowDefinitions>
 
                                             <!-- 0: Header -->
-                                            <Grid Grid.Row="0" Margin="0,0,0,8">
+                                            <Grid Grid.Row="0" Margin="0,0,0,6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
@@ -359,29 +361,46 @@
                                                 </StackPanel>
                                             </Grid>
 
-                                            <!-- 1: Alert Banner -->
-                                            <Border Grid.Row="1" Margin="0,0,0,7" Padding="7,4" CornerRadius="4"
-                                                    Visibility="{Binding HasAnyAlert, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                            <!-- 1: Fixed-Height Status & XRun/Error Banner (Height="20" + Margin="0,0,0,4" = 24px constant, zero vertical shake) -->
+                                            <Border Grid.Row="1"
+                                                    Height="20"
+                                                    Margin="0,0,0,4"
+                                                    Padding="7,0"
+                                                    CornerRadius="4"
+                                                    BorderThickness="1"
+                                                    ToolTip="{Binding StatusBannerText}">
                                                 <Border.Style>
                                                     <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="#3D1C1C"/>
-                                                        <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
-                                                        <Setter Property="BorderThickness" Value="1"/>
+                                                        <Setter Property="Background" Value="#16161C"/>
+                                                        <Setter Property="BorderBrush" Value="#2C2C38"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
                                                                 <Setter Property="Background" Value="#3D3118"/>
                                                                 <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}"/>
                                                             </DataTrigger>
+                                                            <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.Error}">
+                                                                <Setter Property="Background" Value="#3D1C1C"/>
+                                                                <Setter Property="BorderBrush" Value="{StaticResource AccentRedBrush}"/>
+                                                            </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Border.Style>
-                                                <TextBlock Text="{Binding AlertBannerText}" FontSize="10.5" FontWeight="SemiBold" TextWrapping="Wrap">
+                                                <TextBlock Text="{Binding StatusBannerText}"
+                                                           FontFamily="Consolas, Cascadia Mono, Segoe UI"
+                                                           FontSize="10"
+                                                           FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="#FCA5A5"/>
+                                                            <Setter Property="Foreground" Value="#A1A1B5"/>
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.XrunWarning}">
                                                                     <Setter Property="Foreground" Value="#FDE047"/>
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.Error}">
+                                                                    <Setter Property="Foreground" Value="#FCA5A5"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
@@ -389,25 +408,28 @@
                                                 </TextBlock>
                                             </Border>
 
-                                            <!-- 2: 3-Color dB VU Meter with Numerical Scale, 5s Local Maximum (Peak Hold) & Sticky CLIP Indicator -->
-                                            <StackPanel Grid.Row="2" Margin="0,0,0,9">
-                                                <!-- Numeric dB Readout, Local Peak Hold Readout & Sticky CLIP LED -->
+                                            <!-- 2: 3-Color dB VU Meter with Fixed-Width Monospace Readout, 5s Local Maximum & Sticky CLIP -->
+                                            <StackPanel Grid.Row="2" Margin="0,2,0,8">
+                                                <!-- Fixed-Column Monospace Numeric Readout (Prevents Horizontal Text Jumping!) -->
                                                 <Grid Margin="0,0,0,3">
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="82"/>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0"
                                                                Text="{Binding PeakDbText}"
-                                                               FontSize="10.5" FontWeight="Bold"
+                                                               FontFamily="Consolas, Cascadia Mono, Courier New"
+                                                               FontSize="11" FontWeight="Bold"
                                                                Foreground="#FFFFFF"
                                                                VerticalAlignment="Center"/>
                                                     <TextBlock Grid.Column="1"
                                                                Text="{Binding PeakHoldDbText}"
-                                                               FontSize="10" FontWeight="SemiBold"
+                                                               Width="116"
+                                                               FontFamily="Consolas, Cascadia Mono, Courier New"
+                                                               FontSize="10.5" FontWeight="SemiBold"
                                                                Foreground="#D4D4DC"
-                                                               HorizontalAlignment="Center"
+                                                               HorizontalAlignment="Left"
                                                                VerticalAlignment="Center"/>
                                                     <Border Grid.Column="2"
                                                             CornerRadius="3"
@@ -444,19 +466,16 @@
                                                 <!-- 3-Zone Segmented Meter Track (268px wide) -->
                                                 <Border Width="268" Height="10" Background="#121216" BorderBrush="#383846" BorderThickness="1" CornerRadius="3" ClipToBounds="True" HorizontalAlignment="Left">
                                                     <Grid Width="268" Height="8">
-                                                        <!-- Dim 3-Color Background Zones: Green (-48..-12dB: 0..201px), Yellow (-12..-3dB: 201..251.25px), Red (-3..0dB: 251.25..268px) -->
                                                         <Canvas Width="268" Height="8" IsHitTestVisible="False">
                                                             <Rectangle Canvas.Left="0" Width="201" Height="8" Fill="#122B22"/>
                                                             <Rectangle Canvas.Left="201" Width="50.25" Height="8" Fill="#2E2610"/>
                                                             <Rectangle Canvas.Left="251.25" Width="16.75" Height="8" Fill="#331515"/>
                                                         </Canvas>
 
-                                                        <!-- Active 3-Color Level Bar -->
                                                         <Border HorizontalAlignment="Left"
                                                                 Width="{Binding PeakLevelWidth}"
                                                                 Background="{StaticResource DawPeakMeterBrush}"/>
 
-                                                        <!-- Zone Divider Ticks (-24dB @ 134px, -12dB @ 201px, -6dB @ 234.5px, -3dB @ 251.25px) -->
                                                         <Canvas Width="268" Height="8" IsHitTestVisible="False">
                                                             <Rectangle Canvas.Left="67" Width="1" Height="8" Fill="#33000000"/>
                                                             <Rectangle Canvas.Left="134" Width="1" Height="8" Fill="#55000000"/>
@@ -485,14 +504,13 @@
                                                 </Canvas>
                                             </StackPanel>
 
-                                            <!-- 3: Pins Area (Dynamic X occupied + 1 free on Repeaters; exact Ellipse centers measured for wires) -->
-                                            <Grid Grid.Row="3" Margin="0,0,0,9">
+                                            <!-- 3: Pins Area -->
+                                            <Grid Grid.Row="3" Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="*"/>
                                                 </Grid.ColumnDefinitions>
 
-                                                <!-- Input Pins (Left) -->
                                                 <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
@@ -519,7 +537,6 @@
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
 
-                                                <!-- Output Pins (Right) -->
                                                 <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
@@ -546,15 +563,8 @@
                                                 </ItemsControl>
                                             </Grid>
 
-                                            <!-- 4: Controls, Device, Quality (Repeaters Only) & Format Settings -->
+                                            <!-- 4: Controls: Device Selector, Volume Fader, and Repeater-Only Quality/Format Controls -->
                                             <StackPanel Grid.Row="4">
-                                                <TextBlock Text="{Binding DeviceDisplayName}"
-                                                           FontSize="11" FontWeight="Medium"
-                                                           Foreground="{StaticResource TextSecondaryBrush}"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Margin="0,0,0,5"
-                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-
                                                 <!-- Input Capture Device Selector -->
                                                 <Grid Margin="0,0,0,6" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                     <Grid.ColumnDefinitions>
@@ -583,7 +593,7 @@
                                                               DisplayMemberPath="Name"/>
                                                 </Grid>
 
-                                                <!-- Volume Fader -->
+                                                <!-- Volume Fader (Kept on all nodes) -->
                                                 <Grid Margin="0,0,0,6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
@@ -593,57 +603,66 @@
                                                     <TextBlock Grid.Column="0" Text="Громк.:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
                                                     <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
                                                             Value="{Binding Volume, Mode=TwoWay}"/>
-                                                    <TextBlock Grid.Column="2" Text="{Binding VolumePercentText}" VerticalAlignment="Center" FontSize="11.5" FontWeight="Bold" Foreground="#FFFFFF" Margin="6,0,0,0" Width="40" TextAlignment="Right"/>
+                                                    <TextBlock Grid.Column="2"
+                                                               Text="{Binding VolumePercentText}"
+                                                               FontFamily="Consolas, Cascadia Mono, Segoe UI"
+                                                               VerticalAlignment="Center"
+                                                               FontSize="11.5" FontWeight="Bold"
+                                                               Foreground="#FFFFFF"
+                                                               Margin="6,0,0,0" Width="42" TextAlignment="Right"/>
                                                 </Grid>
 
-                                                <!-- Quality Mode Selector (ONLY for Repeater / Mixer Nodes!) -->
-                                                <Grid Margin="0,0,0,6" Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                        <ColumnDefinition Width="*"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                    <ComboBox Grid.Column="1"
-                                                              Style="{StaticResource DawCompactComboBoxStyle}"
-                                                              ItemsSource="{Binding AvailableQualityModes}"
-                                                              SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
-                                                </Grid>
+                                                <!-- Quality Mode & Format Selectors (ONLY on Repeater / Mixer Nodes!) -->
+                                                <StackPanel Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                    <Grid Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="Качество:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
+                                                        <ComboBox Grid.Column="1"
+                                                                  Style="{StaticResource DawCompactComboBoxStyle}"
+                                                                  ItemsSource="{Binding AvailableQualityModes}"
+                                                                  SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
+                                                    </Grid>
 
-                                                <!-- Interactive SampleRate, BitDepth & Channels -->
-                                                <Grid Margin="0,0,0,5">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="1.25*"/>
-                                                        <ColumnDefinition Width="0.9*"/>
-                                                        <ColumnDefinition Width="0.85*"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <ComboBox Grid.Column="0"
-                                                              ToolTip="Частота дискретизации (Гц)"
-                                                              Style="{StaticResource DawCompactComboBoxStyle}"
-                                                              ItemsSource="{Binding AvailableSampleRates}"
-                                                              SelectedItem="{Binding SampleRate, Mode=TwoWay}"
-                                                              Margin="0,0,4,0"/>
-                                                    <ComboBox Grid.Column="1"
-                                                              ToolTip="Разрядность (Бит)"
-                                                              Style="{StaticResource DawCompactComboBoxStyle}"
-                                                              ItemsSource="{Binding AvailableBitDepths}"
-                                                              SelectedItem="{Binding BitDepth, Mode=TwoWay}"
-                                                              Margin="0,0,4,0"/>
-                                                    <ComboBox Grid.Column="2"
-                                                              ToolTip="Количество аудиоканалов (1=Mono, 2=Stereo, 6=5.1, 8=7.1)"
-                                                              Style="{StaticResource DawCompactComboBoxStyle}"
-                                                              ItemsSource="{Binding AvailableChannels}"
-                                                              SelectedItem="{Binding Channels, Mode=TwoWay}"/>
-                                                </Grid>
+                                                    <Grid Margin="0,0,0,5">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="1.25*"/>
+                                                            <ColumnDefinition Width="0.9*"/>
+                                                            <ColumnDefinition Width="0.85*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox Grid.Column="0"
+                                                                  ToolTip="Частота дискретизации шины повторителя (Гц)"
+                                                                  Style="{StaticResource DawCompactComboBoxStyle}"
+                                                                  ItemsSource="{Binding AvailableSampleRates}"
+                                                                  SelectedItem="{Binding SampleRate, Mode=TwoWay}"
+                                                                  Margin="0,0,4,0"/>
+                                                        <ComboBox Grid.Column="1"
+                                                                  ToolTip="Разрядность шины повторителя (Бит)"
+                                                                  Style="{StaticResource DawCompactComboBoxStyle}"
+                                                                  ItemsSource="{Binding AvailableBitDepths}"
+                                                                  SelectedItem="{Binding BitDepth, Mode=TwoWay}"
+                                                                  Margin="0,0,4,0"/>
+                                                        <ComboBox Grid.Column="2"
+                                                                  ToolTip="Количество аудиоканалов шины повторителя"
+                                                                  Style="{StaticResource DawCompactComboBoxStyle}"
+                                                                  ItemsSource="{Binding AvailableChannels}"
+                                                                  SelectedItem="{Binding Channels, Mode=TwoWay}"/>
+                                                    </Grid>
+                                                </StackPanel>
 
-                                                <!-- Format Summary & Latency Readout -->
-                                                <Grid Margin="0,2,0,0">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding FormatSummaryText}" FontSize="10.5" FontWeight="Medium" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="1" Text="{Binding LatencyMsText}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}" VerticalAlignment="Center"/>
-                                                </Grid>
+                                                <!-- Authentic Read-Only System Format & Latency Readout -->
+                                                <Border Background="#16161C" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="4" Padding="7,4" Margin="0,2,0,0">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding FormatSummaryText}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding LatencyMsText}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
                                             </StackPanel>
                                         </Grid>
                                     </Border>
@@ -911,7 +930,7 @@
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="1. КОНФИГУРАЦИЯ УЗЛОВ И АУДИОУСТРОЙСТВ (БЕЗ ГРАФА)"
                                            FontWeight="Bold" FontSize="12" Foreground="{StaticResource AccentCyanBrush}"/>
-                                <TextBlock Text="Прямое управление единым состоянием узлов, устройств, форматов и повторителей."
+                                <TextBlock Text="Прямое управление единым состоянием узлов, устройств и повторителей."
                                            FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -994,30 +1013,45 @@
                                 <DataGridTemplateColumn Header="Частота" Width="0.75*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                            <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
-                                                      ItemsSource="{Binding AvailableSampleRates}"
-                                                      SelectedItem="{Binding SampleRate, Mode=TwoWay}"
-                                                      Margin="2"/>
+                                            <Grid Margin="2">
+                                                <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding AvailableSampleRates}"
+                                                          SelectedItem="{Binding SampleRate, Mode=TwoWay}"
+                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                <TextBlock Text="{Binding SampleRate}"
+                                                           FontSize="11.5" FontWeight="SemiBold" Foreground="#D4D4DC" VerticalAlignment="Center" Margin="4,0"
+                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                            </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Header="Бит" Width="0.55*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                            <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
-                                                      ItemsSource="{Binding AvailableBitDepths}"
-                                                      SelectedItem="{Binding BitDepth, Mode=TwoWay}"
-                                                      Margin="2"/>
+                                            <Grid Margin="2">
+                                                <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding AvailableBitDepths}"
+                                                          SelectedItem="{Binding BitDepth, Mode=TwoWay}"
+                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                <TextBlock Text="{Binding BitDepth}"
+                                                           FontSize="11.5" FontWeight="SemiBold" Foreground="#D4D4DC" VerticalAlignment="Center" Margin="4,0"
+                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                            </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Header="Каналы" Width="0.55*">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
-                                            <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
-                                                      ItemsSource="{Binding AvailableChannels}"
-                                                      SelectedItem="{Binding Channels, Mode=TwoWay}"
-                                                      Margin="2"/>
+                                            <Grid Margin="2">
+                                                <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
+                                                          ItemsSource="{Binding AvailableChannels}"
+                                                          SelectedItem="{Binding Channels, Mode=TwoWay}"
+                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                <TextBlock Text="{Binding Channels}"
+                                                           FontSize="11.5" FontWeight="SemiBold" Foreground="#D4D4DC" VerticalAlignment="Center" Margin="4,0"
+                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                            </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -1039,7 +1073,7 @@
                                                           ItemsSource="{Binding AvailableQualityModes}"
                                                           SelectedItem="{Binding QualityMode, Mode=TwoWay}"
                                                           Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                                <TextBlock Text="Аппаратный"
+                                                <TextBlock Text="Системный"
                                                            FontSize="11" Foreground="#A1A1B5" VerticalAlignment="Center" Margin="4,0"
                                                            Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                             </Grid>
@@ -1051,7 +1085,7 @@
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
                                                 <Slider Width="70" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}"/>
-                                                <TextBlock Text="{Binding VolumePercentText}" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding VolumePercentText}" FontFamily="Consolas, Cascadia Mono" Width="38" TextAlignment="Right" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -1140,7 +1174,7 @@
                                         <DataTemplate DataType="{x:Type vm:RouteRowViewModel}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0">
                                                 <Slider Width="90" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}"/>
-                                                <TextBlock Text="{Binding VolumePercentText}" Margin="6,0,0,0" FontSize="11" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding VolumePercentText}" FontFamily="Consolas, Cascadia Mono" Width="38" TextAlignment="Right" Margin="6,0,0,0" FontSize="11" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>

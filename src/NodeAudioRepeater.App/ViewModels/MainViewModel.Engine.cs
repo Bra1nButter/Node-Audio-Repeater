@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
 using System.Windows;
 using NodeAudioRepeater.Core.Models;
 
@@ -60,17 +63,52 @@ public sealed partial class MainViewModel
 
     public void RefreshDevices()
     {
-        AvailableCaptureDevices.Clear();
-        foreach (var dev in _audioService.GetCaptureDevices())
-            AvailableCaptureDevices.Add(dev);
-
-        AvailableRenderDevices.Clear();
-        foreach (var dev in _audioService.GetRenderDevices())
-            AvailableRenderDevices.Add(dev);
+        UpdateDeviceCollectionDifferential(AvailableCaptureDevices, _audioService.GetCaptureDevices());
+        UpdateDeviceCollectionDifferential(AvailableRenderDevices, _audioService.GetRenderDevices());
 
         foreach (var node in Nodes)
         {
             node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
+        }
+    }
+
+    private static void UpdateDeviceCollectionDifferential(
+        ObservableCollection<AudioDeviceInfo> target,
+        IReadOnlyList<AudioDeviceInfo> source)
+    {
+        var sourceIds = new HashSet<string>(source.Select(d => d.Id), StringComparer.OrdinalIgnoreCase);
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            if (!sourceIds.Contains(target[i].Id))
+            {
+                target.RemoveAt(i);
+            }
+        }
+
+        for (int i = 0; i < source.Count; i++)
+        {
+            var dev = source[i];
+            int idx = -1;
+            for (int j = 0; j < target.Count; j++)
+            {
+                if (string.Equals(target[j].Id, dev.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = j;
+                    break;
+                }
+            }
+
+            if (idx < 0)
+            {
+                if (i <= target.Count)
+                    target.Insert(i, dev);
+                else
+                    target.Add(dev);
+            }
+            else if (!Equals(target[idx], dev))
+            {
+                target[idx] = dev;
+            }
         }
     }
 
@@ -89,6 +127,24 @@ public sealed partial class MainViewModel
         else
         {
             StatusMessage = $"Узел '{node.Name}' успешно перезапущен.";
+        }
+    }
+
+    private void SyncGainAndMuteToEngine()
+    {
+        var activePlan = _audioService.Engine.ActivePlan;
+        if (activePlan == null) return;
+
+        foreach (var node in _stateStore.Graph.Nodes)
+        {
+            activePlan.TrySetVolume(node.Id, node.Volume);
+            activePlan.TrySetMute(node.Id, node.IsMuted);
+        }
+
+        foreach (var link in _stateStore.Graph.Links)
+        {
+            activePlan.TrySetVolume(link.Id, link.Volume);
+            activePlan.TrySetMute(link.Id, link.IsMuted);
         }
     }
 
@@ -200,10 +256,19 @@ public sealed partial class MainViewModel
 
         foreach (var n in Nodes)
         {
-            float peak = _audioService.GetPeakLevel(n.Id);
-            float smoothedPeak = peak < n.PeakLevel
-                ? Math.Max(0f, n.PeakLevel - 0.05f)
-                : peak;
+            float enginePeak = _audioService.GetPeakLevel(n.Id);
+            float smoothedPeak;
+            if (enginePeak >= n.PeakLevel)
+            {
+                smoothedPeak = enginePeak;
+            }
+            else
+            {
+                // Smooth logarithmic dB decay (~1.1 dB per 25ms frame = ~44 dB/sec release)
+                smoothedPeak = n.PeakLevel * 0.88f;
+                if (smoothedPeak < 0.0039f) smoothedPeak = 0f; // Below -48 dB floor
+                if (enginePeak > smoothedPeak) smoothedPeak = enginePeak;
+            }
 
             n.UpdatePeakLevel(smoothedPeak, now);
 

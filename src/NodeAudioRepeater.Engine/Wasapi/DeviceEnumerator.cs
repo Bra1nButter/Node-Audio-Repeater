@@ -15,12 +15,18 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Hardware audio device enumerator and hotplug monitor utilizing Windows Core Audio (MMDevice API).
+/// Reads authentic Windows system format from PKEY_AudioEngine_DeviceFormat in PropertyStore.
 /// </summary>
 public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 {
     private const int AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED = unchecked((int)0x8889000E);
     private const int AUDCLNT_E_DEVICE_IN_USE = unchecked((int)0x8889000A);
     private const int E_NOTFOUND = unchecked((int)0x80070490);
+
+    // PKEY_AudioEngine_DeviceFormat: {f19f064d-082c-4e27-bc73-6882a1bb8e4c}, 0
+    private static readonly PropertyKey PkeyAudioEngineDeviceFormat = new(new Guid(0xf19f064d, 0x082c, 0x4e27, 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c), 0);
+    // PKEY_AudioEngine_OEMFormat: {e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04}, 3
+    private static readonly PropertyKey PkeyAudioEngineOemFormat = new(new Guid(0xe4870e26, 0x3cc5, 0x4cd2, 0xba, 0x46, 0xca, 0x0a, 0x9a, 0x70, 0xed, 0x04), 3);
 
     private readonly MMDeviceEnumerator _enumerator;
     private readonly MMDeviceNotificationClient _notificationClient;
@@ -153,7 +159,7 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
         {
             using var audioClient = dev.CreateAudioClient();
             var mixFormat = audioClient.MixFormat;
-            var defaultFormat = ConvertWaveFormat(mixFormat);
+            var systemFormat = TryReadSystemPropertyFormat(dev) ?? ConvertWaveFormat(mixFormat);
             bool exclusiveSupported = DetermineExclusiveSupport(audioClient, mixFormat);
 
             return new AudioDeviceInfo(
@@ -161,19 +167,113 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
                 name: dev.FriendlyName,
                 adapterName: dev.DeviceFriendlyName,
                 isCapture: isCapture,
-                defaultFormat: defaultFormat,
+                defaultFormat: systemFormat,
                 supportsExclusive: exclusiveSupported
             );
         });
     }
 
+    private static AudioFormat? TryReadSystemPropertyFormat(MMDevice dev)
+    {
+        try
+        {
+            var store = dev.Properties;
+            if (store == null) return null;
+
+            if (store.Contains(PkeyAudioEngineDeviceFormat))
+            {
+                var prop = store[PkeyAudioEngineDeviceFormat];
+                if (prop.Value is byte[] blob && TryParseWaveFormatBlob(blob, out var fmt))
+                {
+                    return fmt;
+                }
+            }
+
+            if (store.Contains(PkeyAudioEngineOemFormat))
+            {
+                var prop = store[PkeyAudioEngineOemFormat];
+                if (prop.Value is byte[] blob && TryParseWaveFormatBlob(blob, out var fmt))
+                {
+                    return fmt;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    private static bool TryParseWaveFormatBlob(byte[] blob, out AudioFormat format)
+    {
+        format = null!;
+        if (blob == null || blob.Length < 16)
+            return false;
+
+        ushort formatTag = BitConverter.ToUInt16(blob, 0);
+        int channels = BitConverter.ToUInt16(blob, 2);
+        int sampleRate = BitConverter.ToInt32(blob, 4);
+        int bitsPerSample = BitConverter.ToUInt16(blob, 14);
+        int validBits = bitsPerSample;
+        var encoding = AudioEncoding.Pcm;
+
+        if (formatTag == 3)
+        {
+            encoding = AudioEncoding.IeeeFloat;
+        }
+        else if (formatTag == 0xFFFE && blob.Length >= 40)
+        {
+            int wValidBits = BitConverter.ToUInt16(blob, 18);
+            if (wValidBits is 16 or 24 or 32)
+            {
+                validBits = wValidBits;
+            }
+
+            var subFormat = new Guid(blob.AsSpan(24, 16));
+            if (subFormat == AudioSubFormats.IeeeFloat && validBits == 32)
+            {
+                encoding = AudioEncoding.IeeeFloat;
+            }
+            else
+            {
+                encoding = AudioEncoding.Pcm;
+            }
+        }
+
+        if (validBits is not (16 or 24 or 32))
+        {
+            validBits = bitsPerSample is 16 or 24 or 32 ? bitsPerSample : 24;
+        }
+
+        if (sampleRate < 8000 || sampleRate > 384000 || channels < 1 || channels > 32)
+            return false;
+
+        format = new AudioFormat(sampleRate, validBits, channels, encoding);
+        return true;
+    }
+
     private static AudioFormat ConvertWaveFormat(WaveFormat wf)
     {
-        var encoding = wf.Encoding == WaveFormatEncoding.IeeeFloat || wf.BitsPerSample == 32
-            ? AudioEncoding.IeeeFloat
-            : AudioEncoding.Pcm;
+        int bitDepth = wf.BitsPerSample;
+        var encoding = AudioEncoding.Pcm;
 
-        int bitDepth = wf.BitsPerSample is 16 or 24 or 32 ? wf.BitsPerSample : 32;
+        if (wf is WaveFormatExtensible wfe)
+        {
+            if (wfe.SubFormat == AudioSubFormats.Pcm)
+            {
+                encoding = AudioEncoding.Pcm;
+            }
+            else if (wfe.SubFormat == AudioSubFormats.IeeeFloat)
+            {
+                encoding = AudioEncoding.IeeeFloat;
+            }
+        }
+        else if (wf.Encoding == WaveFormatEncoding.IeeeFloat)
+        {
+            encoding = AudioEncoding.IeeeFloat;
+        }
+
+        bitDepth = bitDepth is 16 or 24 or 32 ? bitDepth : 24;
         return new AudioFormat(wf.SampleRate, bitDepth, wf.Channels, encoding);
     }
 
@@ -194,37 +294,6 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
         }
         catch
         {
-        }
-
-        var candidateFormats = new[]
-        {
-            new WaveFormat(48000, 16, 2),
-            new WaveFormat(48000, 24, 2),
-            new WaveFormat(44100, 16, 2),
-            new WaveFormat(44100, 24, 2),
-            new WaveFormat(96000, 24, 2),
-            WaveFormat.CreateIeeeFloatWaveFormat(48000, 2),
-            WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)
-        };
-
-        foreach (var fmt in candidateFormats)
-        {
-            try
-            {
-                if (client.IsFormatSupported(AudioClientShareMode.Exclusive, fmt))
-                    return true;
-            }
-            catch (COMException ex) when (ex.HResult == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED)
-            {
-                return false;
-            }
-            catch (COMException ex) when (ex.HResult == AUDCLNT_E_DEVICE_IN_USE)
-            {
-                return true;
-            }
-            catch
-            {
-            }
         }
 
         return false;

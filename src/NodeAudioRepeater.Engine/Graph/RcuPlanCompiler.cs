@@ -10,9 +10,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 
 /// <summary>
 /// Compiles the mutable AudioRoutingGraphModel into an immutable GraphExecutionPlan.
-/// Split across:
-/// - RcuPlanCompiler.cs (Core topological compilation pipeline)
-/// - RcuPlanCompiler.Helpers.cs (ChannelMatrix factory, VolumeSmoother state handoff & ClearSlotStep)
+/// Allocates ring buffers and scratch slots ONLY for active/connected nodes to keep RAM low.
 /// </summary>
 public sealed partial class RcuPlanCompiler
 {
@@ -42,24 +40,34 @@ public sealed partial class RcuPlanCompiler
 
         int safeBufferFrames = Math.Clamp(bufferFrameSize > 0 ? bufferFrameSize : 128, 16, 8192);
 
+        bool hasLinks = graph.Links.Count > 0;
+        bool includeUnlinkedNodes = !hasLinks && topoResult.OrderedNodes.Count <= 2;
+
+        var activeNodes = topoResult.OrderedNodes
+            .Where(n => includeUnlinkedNodes ||
+                        graph.GetIncomingLinks(n.Id).Any() ||
+                        graph.GetOutgoingLinks(n.Id).Any())
+            .ToList();
+
         var resolvedNodeFormats = ResolveNodeFormats(graph, topoResult.OrderedNodes);
 
-        var connectedOutNode = topoResult.OrderedNodes
+        var connectedOutNode = activeNodes
             .OfType<OutputDeviceNode>()
             .FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
-            ?? topoResult.OrderedNodes.OfType<OutputDeviceNode>().FirstOrDefault();
+            ?? activeNodes.OfType<OutputDeviceNode>().FirstOrDefault();
 
         int masterSampleRate = (connectedOutNode != null && resolvedNodeFormats.TryGetValue(connectedOutNode.Id, out var masterOutFmt))
             ? masterOutFmt.SampleRate
-            : topoResult.OrderedNodes.OfType<InputDeviceNode>().FirstOrDefault()?.DeviceFormat.SampleRate
+            : activeNodes.OfType<InputDeviceNode>().FirstOrDefault()?.DeviceFormat.SampleRate
               ?? 48000;
 
-        int maxSampleRate = resolvedNodeFormats.Values.Select(f => f.SampleRate).DefaultIfEmpty(48000).Max();
-        int minSampleRate = resolvedNodeFormats.Values.Select(f => f.SampleRate).DefaultIfEmpty(48000).Min();
-        int maxChannels = Math.Max(8, resolvedNodeFormats.Values.Select(f => f.Channels).DefaultIfEmpty(2).Max());
+        int maxSampleRate = activeNodes.Select(n => resolvedNodeFormats[n.Id].SampleRate).DefaultIfEmpty(48000).Max();
+        int minSampleRate = activeNodes.Select(n => resolvedNodeFormats[n.Id].SampleRate).DefaultIfEmpty(48000).Min();
+        int maxChannels = Math.Max(2, activeNodes.Select(n => resolvedNodeFormats[n.Id].Channels).DefaultIfEmpty(2).Max());
         double maxRateScale = Math.Max(1.0, (double)maxSampleRate / Math.Max(8000, Math.Min(masterSampleRate, minSampleRate)));
 
-        int maxScratchFramesPerBuffer = (int)Math.Ceiling(Math.Max(safeBufferFrames * 4, 4096) * maxRateScale) + 64;
+        int maxQuantumFrames = Math.Clamp(safeBufferFrames * 4, 512, 1024);
+        int maxScratchFramesPerBuffer = (int)Math.Ceiling(maxQuantumFrames * maxRateScale) + 32;
 
         long generation = Interlocked.Increment(ref _generationCounter);
         var steps = new List<IGraphExecutionStep>();
@@ -73,10 +81,10 @@ public sealed partial class RcuPlanCompiler
         int currentSlot = 0;
         var nodeOutputSlots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var node in topoResult.OrderedNodes.OfType<InputDeviceNode>())
+        foreach (var node in activeNodes.OfType<InputDeviceNode>())
         {
             var inFormat = resolvedNodeFormats[node.Id];
-            int requiredCapCapacity = Math.Max(safeBufferFrames * 16, 16384) * inFormat.Channels;
+            int requiredCapCapacity = Math.Max(safeBufferFrames * 16, 8192) * inFormat.Channels;
             var prevCapBuffer = previousPlan?.GetCaptureBuffer(node.Id);
             var ringBuffer = (prevCapBuffer != null &&
                               prevCapBuffer.Capacity >= requiredCapCapacity &&
@@ -108,7 +116,7 @@ public sealed partial class RcuPlanCompiler
             steps.Add(volStep);
         }
 
-        foreach (var node in topoResult.OrderedNodes.Where(n => n.NodeType != AudioNodeType.InputDevice))
+        foreach (var node in activeNodes.Where(n => n.NodeType != AudioNodeType.InputDevice))
         {
             var incomingLinks = graph.GetIncomingLinks(node.Id).ToList();
             var targetFormat = resolvedNodeFormats[node.Id];
@@ -216,7 +224,7 @@ public sealed partial class RcuPlanCompiler
 
             if (node is OutputDeviceNode outDevice)
             {
-                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, 16384) * nodeChannels;
+                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, 8192) * nodeChannels;
                 var prevRenBuffer = previousPlan?.GetRenderBuffer(outDevice.Id);
                 var renderRingBuffer = (prevRenBuffer != null &&
                                         prevRenBuffer.Capacity >= requiredRenCapacity &&
@@ -229,11 +237,12 @@ public sealed partial class RcuPlanCompiler
             }
         }
 
-        var pool = new AudioScratchBufferPool(Math.Max(currentSlot, 4), maxScratchFramesPerBuffer, maxChannelsPerSlot: maxChannels);
+        var pool = new AudioScratchBufferPool(Math.Max(currentSlot, 2), maxScratchFramesPerBuffer, maxChannelsPerSlot: maxChannels);
+        ownedDisposables.Add(pool);
 
         return new GraphExecutionPlan(
             generation,
-            safeBufferFrames * 4 < 4096 ? 4096 : safeBufferFrames * 4,
+            maxQuantumFrames,
             steps.ToArray(),
             pool,
             volumeControllers,

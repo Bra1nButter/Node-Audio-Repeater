@@ -17,8 +17,6 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
-/// Both the Node Graph Canvas (Nodes, Connections) and the String/Table Studio (RouteRows, DslText)
-/// are reactive projections of _stateStore.Graph.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -59,6 +57,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _disposed;
     private bool _isAllSystemDevicesShown;
 
+    private double _canvasWidth = LogicalCanvasWidth;
+    private double _canvasHeight = LogicalCanvasHeight;
     private double _canvasScale = DefaultZoom;
     private double _canvasTranslateX;
     private double _canvasTranslateY;
@@ -381,12 +381,19 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         _settingsService = settingsService ?? new AppSettingsService();
         _presetManager = new PresetManager(_audioService.DeviceEnumerator);
 
-        _stateStore.StateChanged += (_, _) =>
+        _stateStore.StateChanged += (_, kind) =>
         {
             if (!_isSyncing && !_isInteractiveDragging)
             {
                 SyncProjectionsFromStore();
-                ApplyGraphToEngine();
+                if (kind == RoutingMutationKind.TopologyOrFormatChanged)
+                {
+                    ApplyGraphToEngine();
+                }
+                else if (kind == RoutingMutationKind.GainOrMuteChanged)
+                {
+                    SyncGainAndMuteToEngine();
+                }
             }
         };
 
@@ -447,9 +454,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         RefreshDevices();
         LoadDefaultTemplate();
 
-        _meterTimer = new DispatcherTimer(DispatcherPriority.Background)
+        _meterTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
-            Interval = TimeSpan.FromMilliseconds(33)
+            Interval = TimeSpan.FromMilliseconds(25)
         };
         _meterTimer.Tick += OnMeterTick;
         _meterTimer.Start();
