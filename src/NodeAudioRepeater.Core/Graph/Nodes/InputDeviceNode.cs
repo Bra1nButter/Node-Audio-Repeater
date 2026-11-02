@@ -45,7 +45,6 @@ public sealed class InputDeviceNode : AudioNode
         _deviceFormat = deviceFormat ?? throw new ArgumentNullException(nameof(deviceFormat));
         StreamConfig = streamConfig ?? throw new ArgumentNullException(nameof(streamConfig));
 
-        // Source node has 0 inputs, and 1 default multi-fanout output pin
         DefaultOutputPin = AddOutputPin("out-0", "Capture Out", _deviceFormat.Channels, _deviceFormat, allowMultiple: true);
     }
 }

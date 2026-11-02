@@ -35,9 +35,7 @@ public sealed partial class ChannelMatrix
         float norm = normalize ? (1.0f / (1.0f + SqrtHalf + SqrtHalf + (includeLfe ? lfeCoeff : 0.0f))) : 1.0f;
 
         float[] weights = [
-            // Lt: L + 0.7071 C + 0.7071 Ls (+ LFE)
             1.0f * norm, 0.0f, SqrtHalf * norm, lfeCoeff * norm, SqrtHalf * norm, 0.0f,
-            // Rt: R + 0.7071 C + 0.7071 Rs (+ LFE)
             0.0f, 1.0f * norm, SqrtHalf * norm, lfeCoeff * norm, 0.0f, SqrtHalf * norm
         ];
 
@@ -54,9 +52,7 @@ public sealed partial class ChannelMatrix
         float norm = normalize ? (1.0f / (1.0f + SqrtHalf + 2.0f * SqrtHalf + (includeLfe ? lfeCoeff : 0.0f))) : 1.0f;
 
         float[] weights = [
-            // Lt: L + 0.7071 C + 0.7071 Lb + 0.7071 Ls (+ LFE)
             1.0f * norm, 0.0f, SqrtHalf * norm, lfeCoeff * norm, SqrtHalf * norm, 0.0f, SqrtHalf * norm, 0.0f,
-            // Rt: R + 0.7071 C + 0.7071 Rb + 0.7071 Rs (+ LFE)
             0.0f, 1.0f * norm, SqrtHalf * norm, lfeCoeff * norm, 0.0f, SqrtHalf * norm, 0.0f, SqrtHalf * norm
         ];
 

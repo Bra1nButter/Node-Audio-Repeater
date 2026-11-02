@@ -2,9 +2,6 @@ using System;
 
 namespace NodeAudioRepeater.Core.Models;
 
-/// <summary>
-/// Audio sample encoding format.
-/// </summary>
 public enum AudioEncoding : ushort
 {
     Pcm = 1,
@@ -12,9 +9,6 @@ public enum AudioEncoding : ushort
     Extensible = 0xFFFE
 }
 
-/// <summary>
-/// Standard GUID identifiers for extensible audio formats.
-/// </summary>
 public static class AudioSubFormats
 {
     public static readonly Guid Pcm = new("00000001-0000-0010-8000-00AA00389B71");

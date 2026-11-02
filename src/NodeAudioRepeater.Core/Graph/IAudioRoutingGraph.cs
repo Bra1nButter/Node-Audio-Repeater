@@ -8,7 +8,6 @@ public interface IAudioRoutingGraph
     IReadOnlyList<AudioNode> Nodes { get; }
     IReadOnlyList<RouteLink> Links { get; }
 
-    // Mutations
     void AddNode(AudioNode node);
     bool RemoveNode(string nodeId);
     RouteLink Connect(string sourceNodeId, string targetNodeId, RouteParameters? parameters = null);
@@ -19,7 +18,6 @@ public interface IAudioRoutingGraph
     void SetMute(string entityId, bool muted);
     void Clear();
 
-    // Query & Validation
     AudioNode? GetNode(string nodeId);
     RouteLink? GetLink(string linkId);
     IEnumerable<RouteLink> GetIncomingLinks(string targetNodeId);
@@ -28,7 +26,6 @@ public interface IAudioRoutingGraph
     GraphValidationResult Validate();
     TopologicalSortResult GetTopologicalOrder();
 
-    // Events
     event EventHandler<GraphChangedEventArgs>? GraphChanged;
     event EventHandler<NodeEventArgs>? NodeAdded;
     event EventHandler<NodeEventArgs>? NodeRemoved;

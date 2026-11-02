@@ -25,7 +25,6 @@ public sealed class DitherGenerator
 
         for (int ch = 0; ch < channelCount; ch++)
         {
-            // Ensure uncorrelated streams across channels using distinct prime strides
             _prngs[ch] = XorShift128Plus.Create(baseSeed + (ulong)(ch * 104729 + 1));
         }
     }
@@ -40,7 +39,6 @@ public sealed class DitherGenerator
 
         if (ditherType == DitherType.NoiseShaped)
         {
-            // First-order highpass noise shaping: H(z) = 1 - z^-1
             float shaped = d - _lastError[channel];
             return shaped;
         }

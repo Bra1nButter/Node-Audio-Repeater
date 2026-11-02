@@ -19,10 +19,6 @@ public sealed record TopologicalSortResult(
 
 public static class GraphTopologySorter
 {
-    /// <summary>
-    /// Checks whether targetNodeId is reachable from startNodeId using BFS (O(V + E)).
-    /// Used for speculative cycle detection before adding a new link.
-    /// </summary>
     public static bool PathExists(
         string startNodeId,
         string targetNodeId,
@@ -55,10 +51,6 @@ public static class GraphTopologySorter
         return false;
     }
 
-    /// <summary>
-    /// Kahn's Algorithm for DAG topological sorting.
-    /// Handles M:1 mixing (in-degree summing) and 1:N splitting (out-degree fanout).
-    /// </summary>
     public static TopologicalSortResult Sort(
         IEnumerable<AudioNode> nodes,
         IEnumerable<RouteLink> links)
@@ -113,7 +105,6 @@ public static class GraphTopologySorter
 
         if (sorted.Count != nodeList.Count)
         {
-            // Cycle detected: identify remaining nodes with in-degree > 0
             var cyclicNodeIds = inDegree
                 .Where(kvp => kvp.Value > 0)
                 .Select(kvp => kvp.Key)

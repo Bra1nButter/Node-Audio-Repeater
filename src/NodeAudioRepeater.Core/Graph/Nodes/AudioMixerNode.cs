@@ -19,9 +19,7 @@ public sealed class AudioMixerNode : AudioNode
         : base(id, name)
     {
         BusFormat = busFormat;
-        // Allows multiple inputs (M:1 summing)
         DefaultInputPin = AddInputPin("in-0", "Bus In", channels, busFormat, allowMultiple: true);
-        // Allows multiple outputs (1:N splitting)
         DefaultOutputPin = AddOutputPin("out-0", "Bus Out", channels, busFormat, allowMultiple: true);
     }
 }

@@ -59,9 +59,6 @@ public sealed partial class ChannelMatrix : IChannelRouter
         return _weights[outputChannel * _inputChannels + inputChannel];
     }
 
-    /// <summary>
-    /// Core zero-allocation frame processing method.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Process(ReadOnlySpan<float> input, Span<float> output, int frameCount)
     {

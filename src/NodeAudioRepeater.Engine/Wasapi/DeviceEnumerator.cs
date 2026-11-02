@@ -35,8 +35,6 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
     public DeviceEnumerator()
     {
         _enumerator = new MMDeviceEnumerator();
-        // Subscribe to unmanaged IMMNotificationClient via NAudio's public MMDeviceNotificationClient
-        // useSynchronizationContext: false ensures notifications process immediately on COM MTA worker threads
         _notificationClient = _enumerator.CreateNotificationClient(useSynchronizationContext: false);
         WireNotifications();
     }
@@ -45,21 +43,21 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
     {
         _notificationClient.DeviceAdded += (_, e) =>
         {
-            _deviceCache.TryRemove(e.DeviceId, out AudioDeviceInfo? _);
+            _deviceCache.TryRemove(e.DeviceId, out _);
             DeviceAdded?.Invoke(this, new DeviceHotplugEventArgs(e.DeviceId, isAdded: true));
             DeviceStateChanged?.Invoke(this, new CoreDeviceStateChangedEventArgs(e.DeviceId, CoreDeviceStateChangeType.Added));
         };
 
         _notificationClient.DeviceRemoved += (_, e) =>
         {
-            _deviceCache.TryRemove(e.DeviceId, out AudioDeviceInfo? _);
+            _deviceCache.TryRemove(e.DeviceId, out _);
             DeviceRemoved?.Invoke(this, new DeviceHotplugEventArgs(e.DeviceId, isAdded: false));
             DeviceStateChanged?.Invoke(this, new CoreDeviceStateChangedEventArgs(e.DeviceId, CoreDeviceStateChangeType.Removed));
         };
 
         _notificationClient.DeviceStateChanged += (_, e) =>
         {
-            _deviceCache.TryRemove(e.DeviceId, out AudioDeviceInfo? _);
+            _deviceCache.TryRemove(e.DeviceId, out _);
             var changeType = e.NewState == DeviceState.Active ? CoreDeviceStateChangeType.Added : CoreDeviceStateChangeType.StateChanged;
             DeviceStateChanged?.Invoke(this, new CoreDeviceStateChangedEventArgs(e.DeviceId, changeType));
         };
@@ -89,7 +87,6 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
             }
             catch
             {
-                // Stale endpoint during enumeration race, continue
             }
             finally
             {
@@ -144,9 +141,6 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
         return null;
     }
 
-    /// <summary>
-    /// Gets the underlying native MMDevice for streaming initialization.
-    /// </summary>
     public MMDevice GetMMDevice(string deviceId)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -175,16 +169,16 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 
     private static AudioFormat ConvertWaveFormat(WaveFormat wf)
     {
-        var encoding = wf.Encoding == WaveFormatEncoding.IeeeFloat
+        var encoding = wf.Encoding == WaveFormatEncoding.IeeeFloat || wf.BitsPerSample == 32
             ? AudioEncoding.IeeeFloat
             : AudioEncoding.Pcm;
 
-        return new AudioFormat(wf.SampleRate, wf.BitsPerSample, wf.Channels, encoding);
+        int bitDepth = wf.BitsPerSample is 16 or 24 or 32 ? wf.BitsPerSample : 32;
+        return new AudioFormat(wf.SampleRate, bitDepth, wf.Channels, encoding);
     }
 
     private static bool DetermineExclusiveSupport(AudioClient client, WaveFormat mixFormat)
     {
-        // Probe 1: Check native MixFormat
         try
         {
             if (client.IsFormatSupported(AudioClientShareMode.Exclusive, mixFormat))
@@ -200,10 +194,8 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
         }
         catch
         {
-            // Format not supported (AUDCLNT_E_UNSUPPORTED_FORMAT), continue to candidate standard formats
         }
 
-        // Probe 2: Check standard audio hardware PCM and IEEE formats
         var candidateFormats = new[]
         {
             new WaveFormat(48000, 16, 2),
@@ -232,7 +224,6 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
             }
             catch
             {
-                // Continue probing next format
             }
         }
 

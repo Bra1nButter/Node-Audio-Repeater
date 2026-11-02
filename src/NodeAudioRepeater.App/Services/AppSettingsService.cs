@@ -11,7 +11,7 @@ public sealed class AppSettingsModel
     public bool AutoStartWithWindows { get; set; }
     public bool AutoStartEngineOnLaunch { get; set; }
     public bool StartMinimized { get; set; }
-    public int DefaultBufferFrameSize { get; set; } = 128;
+    public int DefaultBufferFrameSize { get; set; } = 64;
     public bool EnableXrunProtection { get; set; } = true;
     public bool EnableExclusiveModeByDefault { get; set; }
     public bool ShowMinimap { get; set; } = true;
@@ -60,7 +60,6 @@ public sealed class AppSettingsService
             model = new AppSettingsModel();
         }
 
-        // Sync Windows auto-start state if available
         if (IsWindowsAutoStartConfigured())
         {
             model.AutoStartWithWindows = true;
@@ -86,7 +85,6 @@ public sealed class AppSettingsService
         }
         catch
         {
-            // Ignore file I/O errors in restricted environments
         }
 
         SetWindowsAutoStart(settings.AutoStartWithWindows);

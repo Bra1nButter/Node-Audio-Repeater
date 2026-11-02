@@ -45,7 +45,6 @@ public sealed class OutputDeviceNode : AudioNode
         _deviceFormat = deviceFormat ?? throw new ArgumentNullException(nameof(deviceFormat));
         StreamConfig = streamConfig ?? throw new ArgumentNullException(nameof(streamConfig));
 
-        // Terminal sink node: 1 multi-connection input pin (allows direct M:1 mixing), 0 output pins
         DefaultInputPin = AddInputPin("in-0", "Render In", _deviceFormat.Channels, _deviceFormat, allowMultiple: true);
     }
 }

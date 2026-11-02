@@ -2,18 +2,12 @@ using System;
 
 namespace NodeAudioRepeater.Core.Models;
 
-/// <summary>
-/// Audio data flow direction.
-/// </summary>
 public enum AudioDeviceFlow
 {
     Capture = 0,
     Render = 1
 }
 
-/// <summary>
-/// Audio device endpoint descriptor.
-/// </summary>
 public sealed record AudioDeviceInfo
 {
     public string Id { get; init; }

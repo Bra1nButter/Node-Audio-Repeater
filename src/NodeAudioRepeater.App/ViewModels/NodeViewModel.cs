@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.Linq;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
@@ -15,7 +12,14 @@ public enum NodeAlertState
     Error = 2
 }
 
-public sealed class NodeViewModel : ViewModelBase
+/// <summary>
+/// ViewModel for a single audio node card / table row.
+/// Split across:
+/// - NodeViewModel.cs (Core properties, format controls, pins & layout)
+/// - NodeViewModel.Devices.cs (Hardware device selection & list synchronization)
+/// - NodeViewModel.Diagnostics.cs (Echo alert state machine, errors & 5s XRun decay timer)
+/// </summary>
+public sealed partial class NodeViewModel : ViewModelBase
 {
     public const double PeakMeterTrackWidth = 240.0;
     public const double MinimapScale = 0.08;
@@ -35,20 +39,8 @@ public sealed class NodeViewModel : ViewModelBase
     private bool _exclusiveMode;
     private QualityMode _qualityMode = QualityMode.Manual;
     private bool _enableLimiter;
-    private string _deviceId = string.Empty;
-    private string _deviceDisplayName = string.Empty;
-    private AudioDeviceInfo? _selectedDevice;
     private float _peakLevel;
     private bool _isSelected;
-    private bool _isSyncingDevices;
-
-    // Диагностика, ошибки и счетчики XRun
-    private bool _hasError;
-    private string? _errorMessage;
-    private bool _hasXrunWarning;
-    private long _nodeUnderruns;
-    private long _nodeOverruns;
-    private long _lastObservedTotalXruns;
 
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
@@ -114,62 +106,6 @@ public sealed class NodeViewModel : ViewModelBase
         AudioNodeType.Mixer => "Повторитель / Микшер",
         _ => "Узел"
     };
-
-    public ObservableCollection<AudioDeviceInfo> AvailableDevices { get; } = [];
-    public ObservableCollection<AudioDeviceInfo> AvailableCaptureDevices { get; } = [];
-    public ObservableCollection<AudioDeviceInfo> AvailableRenderDevices { get; } = [];
-
-    public AudioDeviceInfo? SelectedDevice
-    {
-        get
-        {
-            if (string.IsNullOrEmpty(_deviceId))
-                return null;
-
-            var match = FindMatchingDevice(_deviceId);
-            if (match != null)
-                return match;
-
-            if (AvailableDevices.Count == 0 &&
-                AvailableCaptureDevices.Count == 0 &&
-                AvailableRenderDevices.Count == 0 &&
-                _selectedDevice != null &&
-                string.Equals(_selectedDevice.Id, _deviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                return _selectedDevice;
-            }
-
-            return null;
-        }
-        set
-        {
-            if (_hasError) ClearError();
-
-            if (value == null)
-            {
-                _selectedDevice = null;
-                if (!string.IsNullOrEmpty(_deviceId))
-                {
-                    _deviceId = string.Empty;
-                    OnPropertyChanged(nameof(DeviceId));
-                    OnPropertyChanged(nameof(SelectedDevice));
-                    OnChanged?.Invoke();
-                }
-                return;
-            }
-
-            _selectedDevice = value;
-            bool idChanged = !string.Equals(_deviceId, value.Id, StringComparison.Ordinal);
-            _deviceId = value.Id;
-            DeviceDisplayName = value.Name;
-            if (idChanged)
-            {
-                OnPropertyChanged(nameof(DeviceId));
-            }
-            OnPropertyChanged(nameof(SelectedDevice));
-            OnChanged?.Invoke();
-        }
-    }
 
     public double X
     {
@@ -346,33 +282,6 @@ public sealed class NodeViewModel : ViewModelBase
         }
     }
 
-    public string DeviceId
-    {
-        get => _deviceId;
-        set
-        {
-            if (_hasError) ClearError();
-            string normalized = value ?? string.Empty;
-            if (SetProperty(ref _deviceId, normalized))
-            {
-                var match = FindMatchingDevice(normalized);
-                _selectedDevice = match;
-                if (match != null)
-                {
-                    DeviceDisplayName = match.Name;
-                }
-                OnPropertyChanged(nameof(SelectedDevice));
-                OnChanged?.Invoke();
-            }
-        }
-    }
-
-    public string DeviceDisplayName
-    {
-        get => _deviceDisplayName;
-        set => SetProperty(ref _deviceDisplayName, value ?? string.Empty);
-    }
-
     public float PeakLevel
     {
         get => _peakLevel;
@@ -418,32 +327,6 @@ public sealed class NodeViewModel : ViewModelBase
         set => SetProperty(ref _isSelected, value);
     }
 
-    // Состояния тревоги, ошибок и XRun
-    public bool HasError => _hasError;
-    public string? ErrorMessage => _errorMessage;
-    public bool HasXrunWarning => _hasXrunWarning;
-    public long NodeUnderruns => _nodeUnderruns;
-    public long NodeOverruns => _nodeOverruns;
-    public DateTimeOffset? LastXrunTimestamp { get; private set; }
-
-    public NodeAlertState AlertState => _hasError
-        ? NodeAlertState.Error
-        : (_hasXrunWarning ? NodeAlertState.XrunWarning : NodeAlertState.None);
-
-    public bool HasAnyAlert => AlertState != NodeAlertState.None;
-
-    public string? AlertBannerText
-    {
-        get
-        {
-            if (_hasError)
-                return _errorMessage ?? "Ошибка аудиоузла";
-            if (_hasXrunWarning)
-                return $"XRun: опуст. {_nodeUnderruns} / переполн. {_nodeOverruns}";
-            return null;
-        }
-    }
-
     public ObservableCollection<NodePinViewModel> InputPins { get; } = [];
     public ObservableCollection<NodePinViewModel> OutputPins { get; } = [];
 
@@ -468,272 +351,6 @@ public sealed class NodeViewModel : ViewModelBase
 
         InitializePins();
         UpdatePinPositions();
-    }
-
-    public void SetError(string? message)
-    {
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            ClearError();
-            return;
-        }
-
-        bool errChanged = SetProperty(ref _errorMessage, message, nameof(ErrorMessage));
-        bool flagChanged = SetProperty(ref _hasError, true, nameof(HasError));
-        if (errChanged || flagChanged)
-        {
-            NotifyAlertStateChanged();
-        }
-    }
-
-    public void ClearError()
-    {
-        bool errChanged = SetProperty(ref _errorMessage, null, nameof(ErrorMessage));
-        bool flagChanged = SetProperty(ref _hasError, false, nameof(HasError));
-        if (errChanged || flagChanged)
-        {
-            NotifyAlertStateChanged();
-        }
-    }
-
-    public void UpdateXrunState(long underruns, long overruns, DateTimeOffset now)
-    {
-        long safeUnderruns = Math.Max(0, underruns);
-        long safeOverruns = Math.Max(0, overruns);
-        long total = safeUnderruns + safeOverruns;
-
-        SetProperty(ref _nodeUnderruns, safeUnderruns, nameof(NodeUnderruns));
-        SetProperty(ref _nodeOverruns, safeOverruns, nameof(NodeOverruns));
-
-        if (total > _lastObservedTotalXruns)
-        {
-            _lastObservedTotalXruns = total;
-            LastXrunTimestamp = now;
-            if (SetProperty(ref _hasXrunWarning, true, nameof(HasXrunWarning)))
-            {
-                NotifyAlertStateChanged();
-            }
-            else
-            {
-                OnPropertyChanged(nameof(AlertBannerText));
-            }
-        }
-        else if (total < _lastObservedTotalXruns)
-        {
-            _lastObservedTotalXruns = total;
-            if (total == 0)
-            {
-                ClearXrunWarning();
-            }
-        }
-        else if (_hasXrunWarning && LastXrunTimestamp.HasValue)
-        {
-            if ((now - LastXrunTimestamp.Value).TotalSeconds >= XrunWarningDurationSeconds)
-            {
-                ClearXrunWarning();
-            }
-        }
-    }
-
-    public void ClearXrunWarning()
-    {
-        LastXrunTimestamp = null;
-        if (SetProperty(ref _hasXrunWarning, false, nameof(HasXrunWarning)))
-        {
-            NotifyAlertStateChanged();
-        }
-    }
-
-    public void ResetDiagnostics()
-    {
-        _lastObservedTotalXruns = 0;
-        SetProperty(ref _nodeUnderruns, 0, nameof(NodeUnderruns));
-        SetProperty(ref _nodeOverruns, 0, nameof(NodeOverruns));
-        ClearXrunWarning();
-        ClearError();
-    }
-
-    private void NotifyAlertStateChanged()
-    {
-        OnPropertyChanged(nameof(AlertState));
-        OnPropertyChanged(nameof(HasAnyAlert));
-        OnPropertyChanged(nameof(AlertBannerText));
-        OnPropertyChanged(nameof(HasError));
-        OnPropertyChanged(nameof(ErrorMessage));
-        OnPropertyChanged(nameof(HasXrunWarning));
-    }
-
-    public void SyncAvailableDevices(
-        IEnumerable<AudioDeviceInfo> captureDevices,
-        IEnumerable<AudioDeviceInfo> renderDevices)
-    {
-        if (_isSyncingDevices) return;
-        _isSyncingDevices = true;
-        try
-        {
-            ReplaceCollectionItems(AvailableCaptureDevices, captureDevices);
-            ReplaceCollectionItems(AvailableRenderDevices, renderDevices);
-
-            if (IsInputDevice)
-            {
-                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
-            }
-            else if (IsOutputDevice)
-            {
-                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
-            }
-            else
-            {
-                AvailableDevices.Clear();
-            }
-
-            var match = FindMatchingDevice(_deviceId);
-            _selectedDevice = match;
-            if (match != null && string.IsNullOrWhiteSpace(_deviceDisplayName))
-            {
-                DeviceDisplayName = match.Name;
-            }
-            OnPropertyChanged(nameof(SelectedDevice));
-        }
-        finally
-        {
-            _isSyncingDevices = false;
-        }
-    }
-
-    private void OnAvailableDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncingDevices) return;
-        _isSyncingDevices = true;
-        try
-        {
-            if (IsInputDevice)
-            {
-                ReplaceCollectionItems(AvailableCaptureDevices, AvailableDevices);
-            }
-            else if (IsOutputDevice)
-            {
-                ReplaceCollectionItems(AvailableRenderDevices, AvailableDevices);
-            }
-
-            var match = FindMatchingDevice(_deviceId);
-            if (match != null)
-            {
-                _selectedDevice = match;
-                if (string.IsNullOrWhiteSpace(_deviceDisplayName))
-                    DeviceDisplayName = match.Name;
-            }
-            OnPropertyChanged(nameof(SelectedDevice));
-        }
-        finally
-        {
-            _isSyncingDevices = false;
-        }
-    }
-
-    private void OnAvailableCaptureDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncingDevices) return;
-        _isSyncingDevices = true;
-        try
-        {
-            if (IsInputDevice)
-            {
-                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
-                var match = FindMatchingDevice(_deviceId);
-                if (match != null)
-                {
-                    _selectedDevice = match;
-                    if (string.IsNullOrWhiteSpace(_deviceDisplayName))
-                        DeviceDisplayName = match.Name;
-                }
-                OnPropertyChanged(nameof(SelectedDevice));
-            }
-        }
-        finally
-        {
-            _isSyncingDevices = false;
-        }
-    }
-
-    private void OnAvailableRenderDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_isSyncingDevices) return;
-        _isSyncingDevices = true;
-        try
-        {
-            if (IsOutputDevice)
-            {
-                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
-                var match = FindMatchingDevice(_deviceId);
-                if (match != null)
-                {
-                    _selectedDevice = match;
-                    if (string.IsNullOrWhiteSpace(_deviceDisplayName))
-                        DeviceDisplayName = match.Name;
-                }
-                OnPropertyChanged(nameof(SelectedDevice));
-            }
-        }
-        finally
-        {
-            _isSyncingDevices = false;
-        }
-    }
-
-    private void SyncRoleDevicesFromSpecificLists()
-    {
-        if (_isSyncingDevices) return;
-        _isSyncingDevices = true;
-        try
-        {
-            if (IsInputDevice)
-                ReplaceCollectionItems(AvailableDevices, AvailableCaptureDevices);
-            else if (IsOutputDevice)
-                ReplaceCollectionItems(AvailableDevices, AvailableRenderDevices);
-            else
-                AvailableDevices.Clear();
-
-            OnPropertyChanged(nameof(SelectedDevice));
-        }
-        finally
-        {
-            _isSyncingDevices = false;
-        }
-    }
-
-    private static void ReplaceCollectionItems(
-        ObservableCollection<AudioDeviceInfo> target,
-        IEnumerable<AudioDeviceInfo> source)
-    {
-        var list = source?.ToList() ?? [];
-        target.Clear();
-        foreach (var item in list)
-        {
-            target.Add(item);
-        }
-    }
-
-    private AudioDeviceInfo? FindMatchingDevice(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id))
-            return null;
-
-        if (IsInputDevice)
-        {
-            return AvailableCaptureDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
-                ?? AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
-        }
-
-        if (IsOutputDevice)
-        {
-            return AvailableRenderDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
-                ?? AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
-        }
-
-        return AvailableDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
-            ?? AvailableCaptureDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
-            ?? AvailableRenderDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     private void InitializePins()

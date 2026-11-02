@@ -35,10 +35,6 @@ public sealed class StreamFaultedEventArgs : EventArgs
     }
 }
 
-/// <summary>
-/// Coordinates automatic stream reconnection and failover upon device invalidation (hotplug or sleep/wake)
-/// utilizing a dual-trigger state machine (reactive hotplug wakeup + exponential backoff retry).
-/// </summary>
 public sealed class StreamRecoveryCoordinator : IDisposable
 {
     private readonly IAudioDeviceEnumerator _deviceEnumerator;
@@ -85,7 +81,6 @@ public sealed class StreamRecoveryCoordinator : IDisposable
 
         var session = new RecoverySession(deviceId, isCapture, config, callback, maxAttempts, _cts.Token);
 
-        // Guard against duplicate concurrent recovery tasks for the same device
         if (!_activeSessions.TryAdd(deviceId, session))
         {
             session.Dispose();
@@ -110,7 +105,6 @@ public sealed class StreamRecoveryCoordinator : IDisposable
                     bool wokeByHotplug = await session.WaitForDelayOrHotplugAsync(delay).ConfigureAwait(false);
                     if (wokeByHotplug)
                     {
-                        // Reset backoff delay when an explicit hotplug event was received
                         delay = _initialBackoff;
                     }
                 }
@@ -138,7 +132,6 @@ public sealed class StreamRecoveryCoordinator : IDisposable
                     }
                     catch
                     {
-                        // Device still settling in driver stack, continue retry
                     }
                 }
 
@@ -160,7 +153,6 @@ public sealed class StreamRecoveryCoordinator : IDisposable
         if (e == null || string.IsNullOrEmpty(e.DeviceId))
             return;
 
-        // Reactive hotplug trigger: wake recovery loop immediately when device arrives or transitions to active
         if (e.ChangeType == DeviceStateChangeType.Added || e.ChangeType == DeviceStateChangeType.StateChanged)
         {
             if (_activeSessions.TryGetValue(e.DeviceId, out var session))
@@ -184,15 +176,9 @@ public sealed class StreamRecoveryCoordinator : IDisposable
                 session.Dispose();
             }
             _activeSessions.Clear();
-
-            // Note: _cts.Dispose() is omitted here to prevent ObjectDisposedException
-            // on in-flight tasks that are concurrently unwinding.
         }
     }
 
-    /// <summary>
-    /// Thread-safe per-device recovery session with reactive hotplug event signaling.
-    /// </summary>
     private sealed class RecoverySession : IDisposable
     {
         private readonly object _gate = new();
@@ -262,12 +248,12 @@ public sealed class StreamRecoveryCoordinator : IDisposable
             if (completed == tcs.Task)
             {
                 try { delayCts.Cancel(); } catch { }
-                return true; // Woken by reactive hotplug notification
+                return true;
             }
             else
             {
                 await delayTask.ConfigureAwait(false);
-                return false; // Backoff delay elapsed normally
+                return false;
             }
         }
 

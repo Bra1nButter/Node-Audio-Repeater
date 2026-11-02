@@ -20,15 +20,13 @@ public sealed class AudioScratchBufferPool
     {
         if (slotCount <= 0) throw new ArgumentOutOfRangeException(nameof(slotCount));
         if (maxFramesPerBuffer <= 0) throw new ArgumentOutOfRangeException(nameof(maxFramesPerBuffer));
+        if (maxChannelsPerSlot <= 0) throw new ArgumentOutOfRangeException(nameof(maxChannelsPerSlot));
 
         _slotCount = slotCount;
         _slotCapacityFloats = maxFramesPerBuffer * maxChannelsPerSlot;
         _arena = new float[_slotCount * _slotCapacityFloats];
     }
 
-    /// <summary>
-    /// Gets a pre-allocated zero-allocation scratch buffer slice.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Span<float> GetSlot(int slotIndex, int requiredLength)
     {
@@ -40,9 +38,6 @@ public sealed class AudioScratchBufferPool
         return _arena.AsSpan(slotIndex * _slotCapacityFloats, requiredLength);
     }
 
-    /// <summary>
-    /// Clears a slot's memory to silence.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void ClearSlot(int slotIndex, int length)
     {

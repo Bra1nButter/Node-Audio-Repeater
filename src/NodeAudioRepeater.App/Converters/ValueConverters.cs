@@ -15,9 +15,9 @@ public sealed class NodeTypeToColorConverter : IValueConverter
         {
             return nodeType switch
             {
-                AudioNodeType.InputDevice => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#00D2FF")),   // Cyan
-                AudioNodeType.OutputDevice => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981")),  // Emerald
-                AudioNodeType.Mixer => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A855F7")),         // Purple
+                AudioNodeType.InputDevice => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#00D2FF")),
+                AudioNodeType.OutputDevice => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981")),
+                AudioNodeType.Mixer => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A855F7")),
                 _ => new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3B82F6"))
             };
         }

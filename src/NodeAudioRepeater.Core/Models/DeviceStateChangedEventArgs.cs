@@ -2,9 +2,6 @@ using System;
 
 namespace NodeAudioRepeater.Core.Models;
 
-/// <summary>
-/// Operational role of an audio device.
-/// </summary>
 public enum AudioDeviceRole
 {
     Console,
@@ -12,9 +9,6 @@ public enum AudioDeviceRole
     Communications
 }
 
-/// <summary>
-/// Types of device state changes.
-/// </summary>
 public enum DeviceStateChangeType
 {
     Added,
@@ -24,9 +18,6 @@ public enum DeviceStateChangeType
     Invalidated
 }
 
-/// <summary>
-/// Event arguments for device state modifications.
-/// </summary>
 public sealed class DeviceStateChangedEventArgs : EventArgs
 {
     public string DeviceId { get; }
@@ -41,9 +32,6 @@ public sealed class DeviceStateChangedEventArgs : EventArgs
     }
 }
 
-/// <summary>
-/// Event arguments for device connection or removal.
-/// </summary>
 public sealed class DeviceHotplugEventArgs : EventArgs
 {
     public string DeviceId { get; }
@@ -56,9 +44,6 @@ public sealed class DeviceHotplugEventArgs : EventArgs
     }
 }
 
-/// <summary>
-/// Event arguments when the system default audio endpoint changes.
-/// </summary>
 public sealed class DefaultDeviceChangedEventArgs : EventArgs
 {
     public bool IsCapture { get; }

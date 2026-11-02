@@ -49,7 +49,8 @@ public sealed class ConnectionViewModel : ViewModelBase
         get => _volume;
         set
         {
-            float clamped = Math.Clamp(value, 0.0f, 2.0f);
+            float safe = float.IsNaN(value) ? 0.0f : value;
+            float clamped = Math.Clamp(safe, 0.0f, 2.0f);
             if (SetProperty(ref _volume, clamped))
             {
                 OnPropertyChanged(nameof(VolumePercentText));
@@ -99,6 +100,7 @@ public sealed class ConnectionViewModel : ViewModelBase
 
             var geometry = new PathGeometry();
             geometry.Figures.Add(figure);
+            geometry.Freeze();
             return geometry;
         }
     }

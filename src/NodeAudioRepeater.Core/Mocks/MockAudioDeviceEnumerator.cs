@@ -7,9 +7,6 @@ using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.Core.Mocks;
 
-/// <summary>
-/// In-memory mock audio device enumerator for headless CI and unit testing.
-/// </summary>
 public sealed class MockAudioDeviceEnumerator : IAudioDeviceEnumerator
 {
     private readonly ConcurrentDictionary<string, AudioDeviceInfo> _devices = new();
@@ -26,9 +23,6 @@ public sealed class MockAudioDeviceEnumerator : IAudioDeviceEnumerator
     {
     }
 
-    /// <summary>
-    /// Creates a mock enumerator pre-populated with standard virtual test devices.
-    /// </summary>
     public static MockAudioDeviceEnumerator CreateWithDefaultTestDevices()
     {
         var enumerator = new MockAudioDeviceEnumerator();

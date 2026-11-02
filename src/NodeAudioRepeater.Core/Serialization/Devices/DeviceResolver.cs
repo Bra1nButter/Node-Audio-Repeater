@@ -48,7 +48,6 @@ public sealed class DeviceResolver : IDeviceResolver
             bool isCapture = node.Type == NodeTypeDto.InputDevice;
             var flowDevices = availableDevices.Where(d => d.IsCapture == isCapture).ToList();
 
-            // 1. Exact Match by DeviceId
             if (!string.IsNullOrWhiteSpace(node.DeviceId))
             {
                 var exact = flowDevices.FirstOrDefault(d => string.Equals(d.Id, node.DeviceId, StringComparison.OrdinalIgnoreCase));
@@ -67,7 +66,6 @@ public sealed class DeviceResolver : IDeviceResolver
                 }
             }
 
-            // 2. Friendly Name Fallback
             var nameMatch = flowDevices.FirstOrDefault(d =>
                 string.Equals(d.Name, node.Name, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(d.AdapterName, node.Name, StringComparison.OrdinalIgnoreCase));
@@ -85,7 +83,6 @@ public sealed class DeviceResolver : IDeviceResolver
                 continue;
             }
 
-            // 3. Role Fallback
             var roleFallback = isCapture ? defaultCaptureDevice : defaultRenderDevice;
             if (!string.IsNullOrWhiteSpace(node.DeviceRole) && roleFallback != null)
             {
@@ -101,7 +98,6 @@ public sealed class DeviceResolver : IDeviceResolver
                 continue;
             }
 
-            // 4. Missing Placeholder (Graceful Non-Destructive Fallback)
             missingCount++;
             resolutions.Add(new NodeDeviceResolution(
                 node.Id,

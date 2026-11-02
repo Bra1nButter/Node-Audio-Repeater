@@ -2,9 +2,6 @@ using System;
 
 namespace NodeAudioRepeater.Core.Models;
 
-/// <summary>
-/// Immutable representation of an uncompressed digital audio stream format.
-/// </summary>
 public sealed record AudioFormat
 {
     public int SampleRate { get; init; }
@@ -49,11 +46,11 @@ public sealed record AudioFormat
 
     private static uint GetDefaultChannelMask(int channels) => channels switch
     {
-        1 => 0x4,        // SPEAKER_FRONT_CENTER
-        2 => 0x3,        // SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT
-        4 => 0x33,       // Front L/R + Back L/R
-        6 => 0x3F,       // 5.1 Surround
-        8 => 0x63F,      // 7.1 Surround
+        1 => 0x4,
+        2 => 0x3,
+        4 => 0x33,
+        6 => 0x3F,
+        8 => 0x63F,
         _ => 0
     };
 

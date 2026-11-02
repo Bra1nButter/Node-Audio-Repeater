@@ -14,7 +14,6 @@ public abstract class AudioNode
     public string Name { get; set; }
     public abstract AudioNodeType NodeType { get; }
 
-    // Canvas visual coordinates (SSoT for UI Canvas & JSON persistence)
     public double PositionX { get; set; }
     public double PositionY { get; set; }
 
@@ -26,7 +25,7 @@ public abstract class AudioNode
         get => _volume;
         set
         {
-            if (value < 0.0f || value > 2.0f)
+            if (float.IsNaN(value) || value < 0.0f || value > 2.0f)
                 throw new ArgumentOutOfRangeException(nameof(value), value, "Node volume fader must be within [0.0, 2.0] (+6.02 dB max).");
             _volume = value;
         }

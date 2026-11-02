@@ -10,7 +10,7 @@ namespace NodeAudioRepeater.Core.Dsp;
 public sealed class WatermarkController : IWatermarkController
 {
     private readonly WatermarkConfig _config;
-    private readonly float _maxAdjustmentRatio; // e.g. 50e-6
+    private readonly float _maxAdjustmentRatio;
     private float _filteredFrames;
     private float _integrator;
     private float _lastPpm;
@@ -26,6 +26,7 @@ public sealed class WatermarkController : IWatermarkController
 
     public WatermarkController(WatermarkConfig config)
     {
+        ArgumentNullException.ThrowIfNull(config);
         if (config.BufferCapacityFrames <= 0)
             throw new ArgumentOutOfRangeException(nameof(config.BufferCapacityFrames), "Buffer capacity must be positive.");
         if (config.NominalRatio <= 0.0)
@@ -60,23 +61,17 @@ public sealed class WatermarkController : IWatermarkController
         if (deltaSeconds <= 0f)
             return _effectiveRatio;
 
-        // Exponential smoothing of buffer level
         float alpha = deltaSeconds / (_config.FilterTimeConstantSeconds + deltaSeconds);
         _filteredFrames = (1f - alpha) * _filteredFrames + alpha * currentFrames;
 
         float targetFrames = _config.BufferCapacityFrames * _config.TargetFillRatio;
-        float error = (_filteredFrames - targetFrames) / targetFrames; // normalized error [-1, 1]
+        float error = (_filteredFrames - targetFrames) / targetFrames;
 
-        // Direction adjustment based on role:
-        // When ResamplerProducesIntoBuffer: e > 0 (too full) -> increase ratio Fin/Fout (produce fewer frames) -> +1f
-        // When ResamplerConsumesFromBuffer: inverted feedback polarity -> -1f
         float dir = _config.Role == WatermarkRole.ResamplerProducesIntoBuffer ? 1f : -1f;
         float signedError = error * dir;
 
-        // Proportional term
         float pTerm = _config.Kp * signedError;
 
-        // Integral term with anti-windup clamping
         float candidateIntegrator = _integrator + signedError * deltaSeconds;
         float candidateAdjustment = pTerm + _config.Ki * candidateIntegrator;
 
@@ -90,7 +85,6 @@ public sealed class WatermarkController : IWatermarkController
             _integrator = candidateIntegrator;
         }
 
-        // Clamp adjustment strictly to [-MaxAdjustment, +MaxAdjustment]
         float deltaRatio = Math.Clamp(pTerm + _config.Ki * _integrator, -_maxAdjustmentRatio, _maxAdjustmentRatio);
 
         _lastPpm = deltaRatio * 1e6f;

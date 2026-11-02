@@ -8,9 +8,6 @@ namespace NodeAudioRepeater.Core.Dsp;
 /// </summary>
 public interface IQualityModeResolver
 {
-    /// <summary>
-    /// Evaluates the resolved AudioFormat based on linked sources and quality mode.
-    /// </summary>
     AudioFormat Resolve(
         QualityMode mode,
         IReadOnlyList<AudioFormat> sourceFormats,

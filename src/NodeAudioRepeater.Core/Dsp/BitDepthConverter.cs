@@ -1,6 +1,5 @@
 using System;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.Core.Dsp;
@@ -30,12 +29,20 @@ public static unsafe class BitDepthConverter
         int bitDepth,
         AudioEncoding encoding)
     {
+        if (frameCount < 0)
+            throw new ArgumentOutOfRangeException(nameof(frameCount));
+        if (channelCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(channelCount));
+
         int totalSamples = frameCount * channelCount;
         int bytesRequired = totalSamples * (bitDepth / 8);
         if (sourceBytes.Length < bytesRequired)
             throw new ArgumentException("Source byte span is too small for the specified frame and channel count.", nameof(sourceBytes));
         if (destination.Length < totalSamples)
             throw new ArgumentException("Destination float span is too small.", nameof(destination));
+
+        if (totalSamples == 0)
+            return;
 
         fixed (byte* pSrc = sourceBytes)
         {
@@ -62,7 +69,7 @@ public static unsafe class BitDepthConverter
                 {
                     int b0 = p[0];
                     int b1 = p[1];
-                    int b2 = (sbyte)p[2]; // Sign-extended MSB
+                    int b2 = (sbyte)p[2];
                     int raw24 = b0 | (b1 << 8) | (b2 << 16);
                     destination[i] = raw24 * Inv8388608;
                     p += 3;
@@ -98,12 +105,20 @@ public static unsafe class BitDepthConverter
         DitherType ditherType = DitherType.None,
         DitherGenerator? ditherGen = null)
     {
+        if (frameCount < 0)
+            throw new ArgumentOutOfRangeException(nameof(frameCount));
+        if (channelCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(channelCount));
+
         int totalSamples = frameCount * channelCount;
         int bytesRequired = totalSamples * (bitDepth / 8);
         if (source.Length < totalSamples)
             throw new ArgumentException("Source span contains fewer samples than frameCount * channelCount.", nameof(source));
         if (destinationBytes.Length < bytesRequired)
             throw new ArgumentException("Destination span is too small for the output bit depth.", nameof(destinationBytes));
+
+        if (totalSamples == 0)
+            return;
 
         fixed (byte* pDst = destinationBytes)
         {

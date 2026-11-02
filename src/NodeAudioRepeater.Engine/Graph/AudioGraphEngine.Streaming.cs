@@ -26,16 +26,14 @@ public sealed partial class AudioGraphEngine
                 int alignedDrain = (targetDrain / safeChannels) * safeChannels;
                 ringBuffer.DiscardOldest(alignedDrain);
             }
-
-            if (_masterClockNodeId == null)
-            {
-                ringBuffer.Write(buffer);
-                ProcessAudioBlock(frameCount);
-                return;
-            }
         }
 
         ringBuffer.Write(buffer);
+
+        if (_masterClockNodeId == null)
+        {
+            ProcessAudioBlock(frameCount);
+        }
     }
 
     public void HandleRenderCallback(string nodeId, Span<float> buffer, int frameCount, int channelCount)
@@ -153,22 +151,22 @@ public sealed partial class AudioGraphEngine
         if (_clientFactory == null || _graph == null) return;
 
         bool hasLinks = _graph.Links.Count > 0;
+        bool allowUnlinkedSingleNodeTest = !hasLinks && _graph.Nodes.Count <= 2 && !_graph.Nodes.OfType<AudioMixerNode>().Any();
 
         var requiredCaptureNodes = _graph.Nodes
             .OfType<InputDeviceNode>()
-            .Where(n => !hasLinks || _graph.GetOutgoingLinks(n.Id).Any())
+            .Where(n => allowUnlinkedSingleNodeTest || _graph.GetOutgoingLinks(n.Id).Any())
             .ToList();
 
         var requiredRenderNodes = _graph.Nodes
             .OfType<OutputDeviceNode>()
-            .Where(n => !hasLinks || _graph.GetIncomingLinks(n.Id).Any())
+            .Where(n => allowUnlinkedSingleNodeTest || _graph.GetIncomingLinks(n.Id).Any())
             .ToList();
 
         var requiredIds = new HashSet<string>(
             requiredCaptureNodes.Select(n => n.Id).Concat(requiredRenderNodes.Select(n => n.Id)),
             StringComparer.OrdinalIgnoreCase);
 
-        // Stop and remove obsolete or disconnected clients
         foreach (var (id, client) in _activeClients.ToList())
         {
             if (!requiredIds.Contains(id))
@@ -181,7 +179,6 @@ public sealed partial class AudioGraphEngine
             }
         }
 
-        // Synchronize capture clients
         foreach (var node in requiredCaptureNodes)
         {
             try
@@ -229,7 +226,6 @@ public sealed partial class AudioGraphEngine
 
         string? selectedMasterClockId = null;
 
-        // Synchronize render clients
         foreach (var node in requiredRenderNodes)
         {
             try

@@ -5,10 +5,6 @@ using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.Core.Mocks;
 
-/// <summary>
-/// Deterministic mock audio streaming client for automated unit and scenario tests.
-/// Thread-safe under concurrent Start/Stop/SimulateBufferCycle invocations.
-/// </summary>
 public sealed class MockAudioStreamClient : IAudioStreamClient
 {
     private readonly AudioDeviceInfo _device;
@@ -72,10 +68,6 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
         }
     }
 
-    /// <summary>
-    /// Manually simulates a single buffer pump cycle for deterministic testing.
-    /// Thread-safe against concurrent calls to Stop() and Start().
-    /// </summary>
     public void SimulateBufferCycle(float frequency = 440.0f)
     {
         lock (_syncLock)
@@ -90,7 +82,6 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
 
             if (_device.IsCapture)
             {
-                // Synthesize deterministic sine wave
                 double phaseIncrement = 2.0 * Math.PI * frequency / _config.TargetSampleRate;
                 int idx = 0;
                 for (int f = 0; f < frameCount; f++)
@@ -110,19 +101,13 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
                 span.Clear();
             }
 
-            if (cb != null)
-            {
-                cb.Invoke(span, frameCount, channels);
-            }
+            cb.Invoke(span, frameCount, channels);
 
             Interlocked.Add(ref _totalFramesProcessed, frameCount);
             Interlocked.Increment(ref _callbackCount);
         }
     }
 
-    /// <summary>
-    /// Simulates hardware invalidation (e.g. unplug event or driver reset).
-    /// </summary>
     public void SimulateDeviceInvalidation()
     {
         lock (_syncLock)
@@ -133,9 +118,6 @@ public sealed class MockAudioStreamClient : IAudioStreamClient
         DeviceInvalidated?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>
-    /// Simulates an unhandled hardware or streaming error.
-    /// </summary>
     public void SimulateStreamError(Exception ex)
     {
         lock (_syncLock)

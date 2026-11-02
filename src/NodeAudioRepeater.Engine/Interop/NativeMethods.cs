@@ -33,10 +33,6 @@ public static class NativeMethods
     [DllImport(WinMmDll, EntryPoint = "timeEndPeriod", SetLastError = true)]
     public static extern uint TimeEndPeriod(uint uMilliseconds);
 
-    /// <summary>
-    /// Safely elevates the current thread to MMCSS Pro Audio real-time scheduling.
-    /// Gracefully degrades if MMCSS is unavailable.
-    /// </summary>
     public static IntPtr EnableProAudioMmcss(out int taskIndex)
     {
         taskIndex = 0;
@@ -56,9 +52,6 @@ public static class NativeMethods
         }
     }
 
-    /// <summary>
-    /// Safely reverts MMCSS thread priority.
-    /// </summary>
     public static void RevertMmcss(IntPtr handle)
     {
         if (handle != IntPtr.Zero)

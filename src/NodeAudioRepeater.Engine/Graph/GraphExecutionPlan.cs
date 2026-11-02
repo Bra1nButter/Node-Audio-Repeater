@@ -53,11 +53,6 @@ public sealed class GraphExecutionPlan : IDisposable
         _nodeVolumeSteps = nodeVolumeSteps ?? new Dictionary<string, VolumeStep>();
     }
 
-    /// <summary>
-    /// Executes the entire pipeline block sequentially.
-    /// MUST be called ONLY by the designated audio processing thread.
-    /// Strictly zero heap allocations, zero locks, zero blocking.
-    /// </summary>
     public void Execute(int frameCount, float deltaSeconds = 0.001f)
     {
         if (_disposed) return;

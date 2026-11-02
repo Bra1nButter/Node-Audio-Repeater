@@ -25,7 +25,16 @@ public sealed partial class RcuPlanCompiler
                     break;
 
                 case OutputDeviceNode outNode:
-                    resolvedNodeFormats[node.Id] = outNode.DeviceFormat;
+                    var incomingOutSources = graph.GetIncomingLinks(outNode.Id)
+                        .Select(l => resolvedNodeFormats.GetValueOrDefault(l.SourceNodeId))
+                        .Where(f => f != null)
+                        .Cast<AudioFormat>()
+                        .ToList();
+
+                    resolvedNodeFormats[node.Id] = _qualityResolver.Resolve(
+                        outNode.QualityMode,
+                        incomingOutSources,
+                        outNode.DeviceFormat);
                     break;
 
                 case AudioMixerNode mixerNode:
@@ -35,15 +44,10 @@ public sealed partial class RcuPlanCompiler
                         .Cast<AudioFormat>()
                         .ToList();
 
-                    if (mixerNode.QualityMode != QualityMode.Manual && incomingSourceFormats.Count > 0 && mixerNode.BusFormat == null)
-                    {
-                        var resolved = _qualityResolver.Resolve(mixerNode.QualityMode, incomingSourceFormats, mixerNode.BusFormat);
-                        resolvedNodeFormats[node.Id] = resolved;
-                    }
-                    else
-                    {
-                        resolvedNodeFormats[node.Id] = mixerNode.BusFormat ?? _qualityResolver.Resolve(mixerNode.QualityMode, incomingSourceFormats, AudioFormat.StandardStereo48k);
-                    }
+                    resolvedNodeFormats[node.Id] = _qualityResolver.Resolve(
+                        mixerNode.QualityMode,
+                        incomingSourceFormats,
+                        mixerNode.BusFormat ?? AudioFormat.StandardStereo48k);
                     break;
 
                 default:

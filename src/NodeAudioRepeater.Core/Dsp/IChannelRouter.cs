@@ -11,8 +11,5 @@ public interface IChannelRouter
     int OutputChannels { get; }
     ReadOnlySpan<float> GetMatrix();
 
-    /// <summary>
-    /// Processes interleaved audio frames through the channel matrix.
-    /// </summary>
     void Process(ReadOnlySpan<float> input, Span<float> output, int frameCount);
 }

@@ -6,11 +6,11 @@ namespace NodeAudioRepeater.Core.Serialization.Devices;
 
 public enum DeviceResolutionStatus
 {
-    NotApplicable = 0,     // Internal mixer or processing node
-    ExactMatch = 1,        // Matched by exact DeviceId
-    FriendlyNameFallback = 2, // Matched by Name/AdapterName (e.g. USB port changed)
-    RoleFallback = 3,      // Matched default device for specified role
-    MissingPlaceholder = 4 // Device disconnected/absent; retained as non-blocking placeholder
+    NotApplicable = 0,
+    ExactMatch = 1,
+    FriendlyNameFallback = 2,
+    RoleFallback = 3,
+    MissingPlaceholder = 4
 }
 
 public sealed record NodeDeviceResolution(

@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
-using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
@@ -46,6 +43,9 @@ public sealed class StringDslService
                     sb.Append(" | Bits=").Append(inNode.DeviceFormat.BitDepth);
                     sb.Append(" | Ch=").Append(inNode.DeviceFormat.Channels);
                     sb.Append(" | Buffer=").Append(inNode.StreamConfig.BufferFrameSize);
+                    if (inNode.StreamConfig.ExclusiveMode)
+                        sb.Append(" | Excl=True");
+                    sb.Append(" | Quality=").Append(FormatQualityMode(inNode.QualityMode));
                     break;
 
                 case OutputDeviceNode outNode:
@@ -55,6 +55,9 @@ public sealed class StringDslService
                     sb.Append(" | Bits=").Append(outNode.DeviceFormat.BitDepth);
                     sb.Append(" | Ch=").Append(outNode.DeviceFormat.Channels);
                     sb.Append(" | Buffer=").Append(outNode.StreamConfig.BufferFrameSize);
+                    if (outNode.StreamConfig.ExclusiveMode)
+                        sb.Append(" | Excl=True");
+                    sb.Append(" | Quality=").Append(FormatQualityMode(outNode.QualityMode));
                     break;
 
                 case AudioMixerNode mixerNode:
@@ -129,7 +132,6 @@ public sealed class StringDslService
                 }
                 else if (line.Contains("->"))
                 {
-                    // Fallback shortcut: [A] -> [B]
                     ParseRouteLine(line, lineNum, pendingRoutes, errors);
                 }
                 else
@@ -143,7 +145,6 @@ public sealed class StringDslService
             }
         }
 
-        // Connect routes
         foreach (var (sourceId, targetId, vol, mute, lineNum) in pendingRoutes)
         {
             if (graph.GetNode(sourceId) == null)
@@ -203,7 +204,8 @@ public sealed class StringDslService
         int buffer = 128;
         float volume = 1.0f;
         bool mute = false;
-        QualityMode quality = QualityMode.Manual;
+        bool exclusive = false;
+        QualityMode? explicitQuality = null;
         bool limiter = false;
         double posX = 100;
         double posY = 100;
@@ -215,14 +217,16 @@ public sealed class StringDslService
             if (eqIdx <= 0) continue;
 
             string key = part[..eqIdx].Trim().ToLowerInvariant();
-            string val = part[(eqIdx + 1)..].Trim().Trim('\"', '\'');
+            string val = Unescape(part[(eqIdx + 1)..].Trim().Trim('\"', '\''));
 
             switch (key)
             {
                 case "name": name = val; break;
                 case "type": type = val; break;
-                case "deviceid": deviceId = val; break;
-                case "device": deviceId = val; break;
+                case "deviceid":
+                case "device":
+                    deviceId = val;
+                    break;
                 case "rate":
                 case "samplerate":
                     int.TryParse(val, out rate);
@@ -239,6 +243,10 @@ public sealed class StringDslService
                 case "buffersize":
                     int.TryParse(val, out buffer);
                     break;
+                case "excl":
+                case "exclusive":
+                    exclusive = val.Equals("on", StringComparison.OrdinalIgnoreCase) || val.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    break;
                 case "vol":
                 case "volume":
                     val = val.TrimEnd('%');
@@ -249,7 +257,7 @@ public sealed class StringDslService
                     bool.TryParse(val, out mute);
                     break;
                 case "quality":
-                    quality = ParseQualityMode(val);
+                    explicitQuality = ParseQualityMode(val);
                     break;
                 case "limiter":
                     limiter = val.Equals("on", StringComparison.OrdinalIgnoreCase) || val.Equals("true", StringComparison.OrdinalIgnoreCase);
@@ -260,29 +268,41 @@ public sealed class StringDslService
             }
         }
 
+        rate = Math.Clamp(rate, 8000, 384000);
+        bits = (bits is 16 or 24 or 32) ? bits : 32;
+        channels = Math.Clamp(channels, 1, 32);
+        buffer = Math.Clamp(buffer, 16, 8192);
+
         var encoding = bits == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
         var format = new AudioFormat(rate, bits, channels, encoding);
-        var config = new AudioStreamConfig(buffer, false, rate, bits, channels);
+        var config = new AudioStreamConfig(buffer, exclusive, rate, bits, channels);
 
         AudioNode node;
         if (type.Equals("Input", StringComparison.OrdinalIgnoreCase) || type.Equals("InputDevice", StringComparison.OrdinalIgnoreCase))
         {
-            node = new InputDeviceNode(id, name, deviceId, name, format, config);
+            node = new InputDeviceNode(id, name, deviceId, name, format, config)
+            {
+                QualityMode = explicitQuality ?? QualityMode.AutoBestSource
+            };
         }
         else if (type.Equals("Output", StringComparison.OrdinalIgnoreCase) || type.Equals("OutputDevice", StringComparison.OrdinalIgnoreCase))
         {
-            node = new OutputDeviceNode(id, name, deviceId, name, format, config);
+            node = new OutputDeviceNode(id, name, deviceId, name, format, config)
+            {
+                QualityMode = explicitQuality ?? QualityMode.Manual
+            };
         }
         else
         {
-            var mixer = new AudioMixerNode(id, name, channels, format)
+            node = new AudioMixerNode(id, name, channels, format)
             {
-                QualityMode = quality,
+                QualityMode = explicitQuality ?? QualityMode.Manual,
                 EnableSafetyLimiter = limiter
             };
-            node = mixer;
         }
 
+        node.PositionX = posX;
+        node.PositionY = posY;
         node.Volume = Math.Clamp(volume, 0.0f, 2.0f);
         node.IsMuted = mute;
 
@@ -365,4 +385,5 @@ public sealed class StringDslService
     };
 
     private static string Escape(string text) => text.Replace("\"", "\\\"");
+    private static string Unescape(string text) => text.Replace("\\\"", "\"");
 }

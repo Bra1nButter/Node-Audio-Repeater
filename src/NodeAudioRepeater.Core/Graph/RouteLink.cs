@@ -20,7 +20,7 @@ public sealed class RouteLink
         get => _volume;
         set
         {
-            if (value < 0.0f || value > 2.0f)
+            if (float.IsNaN(value) || value < 0.0f || value > 2.0f)
                 throw new ArgumentOutOfRangeException(nameof(value), value, "Route link volume fader must be within [0.0, 2.0] (+6.02 dB max).");
             _volume = value;
         }

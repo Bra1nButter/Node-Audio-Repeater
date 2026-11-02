@@ -21,9 +21,6 @@ public struct XorShift128Plus
         }
     }
 
-    /// <summary>
-    /// Creates and initializes a PRNG instance from a single 64-bit seed using SplitMix64.
-    /// </summary>
     public static XorShift128Plus Create(ulong seed)
     {
         ulong s0 = SplitMix64Next(ref seed);
@@ -31,9 +28,6 @@ public struct XorShift128Plus
         return new XorShift128Plus(s0, s1);
     }
 
-    /// <summary>
-    /// Generates 64 pseudorandom uniform bits.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ulong NextUInt64()
     {
@@ -45,16 +39,12 @@ public struct XorShift128Plus
         return _s1 + y;
     }
 
-    /// <summary>
-    /// Generates a Triangular Probability Density Function (TPDF) random value in the range (-1.0f, 1.0f).
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float NextTpdf()
     {
         ulong bits = NextUInt64();
         uint u1 = (uint)bits;
         uint u2 = (uint)(bits >> 32);
-        // Difference of two independent uniform random variables
         return ((float)(int)u1 - (float)(int)u2) * 2.3283064365386963e-10f;
     }
 

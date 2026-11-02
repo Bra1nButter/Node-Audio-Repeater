@@ -1,22 +1,20 @@
 using System;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
-/// High-performance format converter transforming hardware audio buffers (PCM16, PCM24, Float32)
+/// High-performance format converter transforming hardware audio buffers (PCM16, PCM24, PCM32, Float32)
 /// to and from canonical IEEE Float32 spans without heap allocations.
 /// </summary>
 public static unsafe class BufferConverter
 {
     private const float Inv32768 = 1.0f / 32768.0f;
     private const float Inv8388608 = 1.0f / 8388608.0f;
+    private const double Inv2147483648 = 1.0 / 2147483648.0;
+    private const double Scale32 = 2147483647.0;
 
-    /// <summary>
-    /// Decodes hardware buffer memory to a canonical Float32 destination span.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void ConvertToFloat32(
         IntPtr sourcePointer,
@@ -28,7 +26,10 @@ public static unsafe class BufferConverter
     {
         if (sourcePointer == IntPtr.Zero)
             throw new ArgumentNullException(nameof(sourcePointer));
-
+        if (frameCount < 0)
+            throw new ArgumentOutOfRangeException(nameof(frameCount));
+        if (channelCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(channelCount));
         if (bitDepth != 16 && bitDepth != 24 && bitDepth != 32)
             throw new NotSupportedException($"Unsupported hardware bit depth: {bitDepth} bits.");
 
@@ -36,7 +37,10 @@ public static unsafe class BufferConverter
         if (destination.Length < totalSamples)
             throw new ArgumentException("Destination span is too small for the requested samples.", nameof(destination));
 
-        if (encoding == AudioEncoding.IeeeFloat || bitDepth == 32)
+        if (totalSamples == 0)
+            return;
+
+        if (encoding == AudioEncoding.IeeeFloat || (bitDepth == 32 && encoding != AudioEncoding.Pcm))
         {
             new ReadOnlySpan<float>((void*)sourcePointer, totalSamples).CopyTo(destination);
             return;
@@ -59,18 +63,24 @@ public static unsafe class BufferConverter
             {
                 int b0 = pSrc[0];
                 int b1 = pSrc[1];
-                int b2 = (sbyte)pSrc[2]; // Sign-extend 24-bit integer
+                int b2 = (sbyte)pSrc[2];
                 int raw24 = b0 | (b1 << 8) | (b2 << 16);
                 destination[i] = raw24 * Inv8388608;
                 pSrc += 3;
             }
             return;
         }
+
+        if (bitDepth == 32 && encoding == AudioEncoding.Pcm)
+        {
+            int* pInt = (int*)sourcePointer;
+            for (int i = 0; i < totalSamples; i++)
+            {
+                destination[i] = (float)(pInt[i] * Inv2147483648);
+            }
+        }
     }
 
-    /// <summary>
-    /// Decodes hardware buffer bytes from a managed span to a canonical Float32 destination span.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void ConvertToFloat32(
         ReadOnlySpan<byte> sourceBytes,
@@ -93,9 +103,6 @@ public static unsafe class BufferConverter
         }
     }
 
-    /// <summary>
-    /// Encodes a canonical Float32 source span to hardware buffer memory.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void ConvertFromFloat32(
         ReadOnlySpan<float> source,
@@ -107,7 +114,10 @@ public static unsafe class BufferConverter
     {
         if (destinationPointer == IntPtr.Zero)
             throw new ArgumentNullException(nameof(destinationPointer));
-
+        if (frameCount < 0)
+            throw new ArgumentOutOfRangeException(nameof(frameCount));
+        if (channelCount <= 0)
+            throw new ArgumentOutOfRangeException(nameof(channelCount));
         if (bitDepth != 16 && bitDepth != 24 && bitDepth != 32)
             throw new NotSupportedException($"Unsupported hardware bit depth: {bitDepth} bits.");
 
@@ -115,7 +125,10 @@ public static unsafe class BufferConverter
         if (source.Length < totalSamples)
             throw new ArgumentException("Source span does not contain enough samples.", nameof(source));
 
-        if (encoding == AudioEncoding.IeeeFloat || bitDepth == 32)
+        if (totalSamples == 0)
+            return;
+
+        if (encoding == AudioEncoding.IeeeFloat || (bitDepth == 32 && encoding != AudioEncoding.Pcm))
         {
             source.Slice(0, totalSamples).CopyTo(new Span<float>((void*)destinationPointer, totalSamples));
             return;
@@ -126,7 +139,10 @@ public static unsafe class BufferConverter
             short* pDst = (short*)destinationPointer;
             for (int i = 0; i < totalSamples; i++)
             {
-                float s = Math.Clamp(source[i], -1.0f, 1.0f);
+                float s = source[i];
+                if (float.IsNaN(s)) s = 0.0f;
+                else s = Math.Clamp(s, -1.0f, 1.0f);
+
                 int pcm = (int)Math.Round(s * 32768.0f);
                 pDst[i] = (short)Math.Clamp(pcm, -32768, 32767);
             }
@@ -138,7 +154,10 @@ public static unsafe class BufferConverter
             byte* pDst = (byte*)destinationPointer;
             for (int i = 0; i < totalSamples; i++)
             {
-                float s = Math.Clamp(source[i], -1.0f, 1.0f);
+                float s = source[i];
+                if (float.IsNaN(s)) s = 0.0f;
+                else s = Math.Clamp(s, -1.0f, 1.0f);
+
                 int val24 = (int)Math.Round(s * 8388608.0f);
                 val24 = Math.Clamp(val24, -8388608, 8388607);
 
@@ -149,11 +168,21 @@ public static unsafe class BufferConverter
             }
             return;
         }
+
+        if (bitDepth == 32 && encoding == AudioEncoding.Pcm)
+        {
+            int* pInt = (int*)destinationPointer;
+            for (int i = 0; i < totalSamples; i++)
+            {
+                float s = source[i];
+                if (float.IsNaN(s)) s = 0.0f;
+                else s = Math.Clamp(s, -1.0f, 1.0f);
+
+                pInt[i] = (int)Math.Clamp((long)Math.Round(s * Scale32), -2147483648L, 2147483647L);
+            }
+        }
     }
 
-    /// <summary>
-    /// Encodes a canonical Float32 source span to a managed destination byte span.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void ConvertFromFloat32(
         ReadOnlySpan<float> source,

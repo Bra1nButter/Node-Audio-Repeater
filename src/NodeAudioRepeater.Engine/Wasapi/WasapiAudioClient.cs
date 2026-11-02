@@ -1,7 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
-using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using NodeAudioRepeater.Core.Models;
 
@@ -112,7 +111,6 @@ public sealed class WasapiAudioClient : IDisposable
         _client = _mmDevice.CreateAudioClient();
         bool initialized = false;
 
-        // 1. Try low-latency IAudioClient3 with requested format
         if (_client.SupportsAudioClient3)
         {
             try
@@ -152,7 +150,6 @@ public sealed class WasapiAudioClient : IDisposable
             }
         }
 
-        // 2. Try standard WASAPI Shared Mode with AutoConvertPcm for requested format
         if (!initialized)
         {
             try
@@ -177,7 +174,32 @@ public sealed class WasapiAudioClient : IDisposable
             }
         }
 
-        // 3. Fallback to native device MixFormat so channel/bit-depth mismatches never fail hardware initialization
+        if (!initialized)
+        {
+            try
+            {
+                var mixFormat = _client.MixFormat;
+                var rateMatchedFormat = WaveFormat.CreateIeeeFloatWaveFormat(waveFormat.SampleRate, mixFormat.Channels);
+                long defaultPeriodHns = _client.DefaultDevicePeriod;
+                _client.Initialize(
+                    AudioClientShareMode.Shared,
+                    AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality,
+                    defaultPeriodHns,
+                    0,
+                    rateMatchedFormat,
+                    Guid.Empty);
+
+                _negotiatedWaveFormat = rateMatchedFormat;
+                initialized = true;
+            }
+            catch (COMException)
+            {
+                DisposeClient();
+                _client = _mmDevice.CreateAudioClient();
+                initialized = false;
+            }
+        }
+
         if (!initialized)
         {
             var mixFormat = _client.MixFormat;

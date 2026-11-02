@@ -17,8 +17,8 @@ public sealed class VolumeSmoother : IVolumeController
 
     private float _currentGain = 1.0f;
     private float _targetGain = 1.0f;
-    private bool _isMuted = false;
-    private float _mutePhase = 0.0f; // 0 = unmuted, MathF.PI = fully muted
+    private bool _isMuted;
+    private float _mutePhase; // 0 = unmuted, MathF.PI = fully muted
     private int _sampleRate = 48000;
     private float _muteDurationMs = 5.0f;
 
@@ -32,7 +32,11 @@ public sealed class VolumeSmoother : IVolumeController
     public float Gain
     {
         get => _targetGain;
-        set => _targetGain = Math.Clamp(value, MinGainLinear, MaxGainLinear);
+        set
+        {
+            float safe = float.IsNaN(value) ? 0.0f : value;
+            _targetGain = Math.Clamp(safe, MinGainLinear, MaxGainLinear);
+        }
     }
 
     public float GainDecibels
@@ -40,7 +44,7 @@ public sealed class VolumeSmoother : IVolumeController
         get => _targetGain <= 0.0000158489f ? MinDecibels : 20.0f * MathF.Log10(_targetGain);
         set
         {
-            if (value <= MinDecibels)
+            if (float.IsNaN(value) || value <= MinDecibels)
                 _targetGain = 0.0f;
             else
                 _targetGain = Math.Clamp(MathF.Pow(10.0f, value / 20.0f), MinGainLinear, MaxGainLinear);
@@ -71,7 +75,8 @@ public sealed class VolumeSmoother : IVolumeController
 
     public void Reset(float initialGain = 1.0f, bool muted = false)
     {
-        _targetGain = Math.Clamp(initialGain, MinGainLinear, MaxGainLinear);
+        float safe = float.IsNaN(initialGain) ? 0.0f : initialGain;
+        _targetGain = Math.Clamp(safe, MinGainLinear, MaxGainLinear);
         _currentGain = _targetGain;
         _isMuted = muted;
         _mutePhase = muted ? MathF.PI : 0.0f;
@@ -87,7 +92,6 @@ public sealed class VolumeSmoother : IVolumeController
         if (buffer.Length < totalSamples)
             throw new ArgumentException("Buffer span is smaller than requested frame and channel count.", nameof(buffer));
 
-        // Fast path 1: Fully muted steady state
         if (_isMuted && _mutePhase >= MathF.PI)
         {
             buffer.Slice(0, totalSamples).Clear();
@@ -95,13 +99,11 @@ public sealed class VolumeSmoother : IVolumeController
             return;
         }
 
-        // Fast path 2: Unmuted steady state at unity gain
         if (!_isMuted && _mutePhase <= 0.0f && _currentGain == 1.0f && _targetGain == 1.0f)
         {
-            return; // 0 CPU operations, pure passthrough
+            return;
         }
 
-        // Fast path 3: Unmuted steady state at constant gain
         if (!_isMuted && _mutePhase <= 0.0f && _currentGain == _targetGain)
         {
             if (_currentGain == 0.0f)
@@ -115,7 +117,6 @@ public sealed class VolumeSmoother : IVolumeController
             return;
         }
 
-        // General path: Frame-by-frame interpolation and mute envelope
         int muteFrames = Math.Max(1, (int)MathF.Round(_sampleRate * (_muteDurationMs / 1000.0f)));
         float deltaPhase = MathF.PI / muteFrames;
 
@@ -128,10 +129,8 @@ public sealed class VolumeSmoother : IVolumeController
 
         for (int frame = 0; frame < frameCount; frame++)
         {
-            // Interpolate linear fader gain
             float faderGain = startGain + (frame + 1) * gainStep;
 
-            // Step raised-cosine mute envelope
             if (isMuted)
             {
                 if (phase < MathF.PI)
@@ -149,7 +148,6 @@ public sealed class VolumeSmoother : IVolumeController
                 }
             }
 
-            // Raised cosine: g_mute = 0.5 * (1 + cos(phi))
             float muteGain = 0.5f * (1.0f + MathF.Cos(phase));
             float combinedGain = faderGain * muteGain;
 

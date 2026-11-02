@@ -26,22 +26,12 @@ public interface ISincResampler : IDisposable
     double NominalRatio { get; }
     double CurrentRatio { get; set; }
 
-    /// <summary>
-    /// Resamples interleaved multi-channel audio spans.
-    /// </summary>
-    /// <param name="input">Interleaved input audio frames.</param>
-    /// <param name="output">Destination span for interleaved resampled output frames.</param>
-    /// <param name="framesConsumed">Actual input frames consumed.</param>
-    /// <param name="framesProduced">Actual output frames written.</param>
     void ProcessInterleaved(
         ReadOnlySpan<float> input,
         Span<float> output,
         out int framesConsumed,
         out int framesProduced);
 
-    /// <summary>
-    /// Resamples planar channel audio buffers.
-    /// </summary>
     void ProcessPlanar(
         float[][] inputChannels,
         int inputOffset,
@@ -52,8 +42,5 @@ public interface ISincResampler : IDisposable
         out int framesConsumed,
         out int framesProduced);
 
-    /// <summary>
-    /// Resets internal history buffers and phase accumulator to initial state.
-    /// </summary>
     void Reset();
 }

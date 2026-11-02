@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -193,7 +193,6 @@ public sealed class DesktopAudioService : IDisposable
         }
         catch
         {
-            // Fallback mock stream client if physical audio hardware is unavailable
         }
 
         return new Core.Mocks.MockAudioStreamClient(device, config);

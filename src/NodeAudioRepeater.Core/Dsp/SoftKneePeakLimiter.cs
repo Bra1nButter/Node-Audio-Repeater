@@ -12,7 +12,7 @@ public sealed class SoftKneePeakLimiter : IPeakLimiter
     private float _threshold = 0.8f; // -1.9382 dB
     private float _invOneMinusThreshold = 1.0f / (1.0f - 0.8f);
     private bool _isStereoLinked = true;
-    private volatile bool _hasClipped = false;
+    private volatile bool _hasClipped;
 
     public SoftKneePeakLimiter(float threshold = 0.8f, bool isStereoLinked = true)
     {
@@ -70,7 +70,13 @@ public sealed class SoftKneePeakLimiter : IPeakLimiter
 
                 for (int ch = 0; ch < channelCount; ch++)
                 {
-                    float abs = MathF.Abs(buffer[baseIndex + ch]);
+                    float sample = buffer[baseIndex + ch];
+                    if (float.IsNaN(sample))
+                    {
+                        buffer[baseIndex + ch] = 0.0f;
+                        continue;
+                    }
+                    float abs = MathF.Abs(sample);
                     if (abs > peak)
                         peak = abs;
                 }
@@ -97,6 +103,11 @@ public sealed class SoftKneePeakLimiter : IPeakLimiter
             for (int i = 0; i < totalSamples; i++)
             {
                 float s = buffer[i];
+                if (float.IsNaN(s))
+                {
+                    buffer[i] = 0.0f;
+                    continue;
+                }
                 float abs = MathF.Abs(s);
 
                 if (abs > t)

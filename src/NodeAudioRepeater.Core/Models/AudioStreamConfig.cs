@@ -2,9 +2,6 @@ using System;
 
 namespace NodeAudioRepeater.Core.Models;
 
-/// <summary>
-/// Configuration for an audio stream endpoint.
-/// </summary>
 public sealed record AudioStreamConfig
 {
     public int BufferFrameSize { get; init; }

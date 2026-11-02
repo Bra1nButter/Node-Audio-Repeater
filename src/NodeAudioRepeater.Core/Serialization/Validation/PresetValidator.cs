@@ -19,7 +19,6 @@ public sealed class PresetValidator : IPresetValidator
         ArgumentNullException.ThrowIfNull(preset);
         var result = new PresetValidationResult();
 
-        // 1. Schema Version
         if (preset.SchemaVersion <= 0)
         {
             result.AddError("schemaVersion", $"Invalid schemaVersion '{preset.SchemaVersion}'. Must be >= 1.");
@@ -29,13 +28,11 @@ public sealed class PresetValidator : IPresetValidator
             result.AddError("schemaVersion", $"Unsupported schemaVersion '{preset.SchemaVersion}'. Current supported version is {CurrentSchemaVersion}.");
         }
 
-        // 2. Preset Metadata
         if (string.IsNullOrWhiteSpace(preset.Id))
             result.AddError("id", "Preset id cannot be null or empty.");
         if (string.IsNullOrWhiteSpace(preset.Name))
             result.AddError("name", "Preset name cannot be null or empty.");
 
-        // 3. Engine Settings
         if (preset.EngineSettings == null)
         {
             result.AddError("engineSettings", "EngineSettings object cannot be null.");
@@ -50,7 +47,6 @@ public sealed class PresetValidator : IPresetValidator
                 result.AddError("engineSettings.masterSampleRate", $"Master sample rate {preset.EngineSettings.MasterSampleRate} is out of valid range [8000, 384000].");
         }
 
-        // 4. Nodes Validation
         if (preset.Nodes == null)
         {
             result.AddError("nodes", "Nodes list cannot be null.");
@@ -89,7 +85,6 @@ public sealed class PresetValidator : IPresetValidator
             if (node.Volume < 0.0f || node.Volume > 2.0f)
                 result.AddError($"{path}.volume", $"Node volume {node.Volume} out of range [0.0, 2.0].", node.Id);
 
-            // Format validation
             if (node.Format == null)
             {
                 result.AddError($"{path}.format", "Audio format cannot be null.", node.Id);
@@ -104,14 +99,12 @@ public sealed class PresetValidator : IPresetValidator
                     result.AddError($"{path}.format.channels", $"Channels {node.Format.Channels} out of range [1, 32].", node.Id);
             }
 
-            // Hardware warning check
             if ((node.Type == NodeTypeDto.InputDevice || node.Type == NodeTypeDto.OutputDevice) &&
                 string.IsNullOrWhiteSpace(node.DeviceId) && string.IsNullOrWhiteSpace(node.DeviceRole))
             {
                 result.AddWarning($"{path}.deviceId", $"Device node '{node.Name}' ({node.Id}) does not specify a DeviceId or DeviceRole.", node.Id);
             }
 
-            // Ports validation
             var nodePorts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             portMap[node.Id] = nodePorts;
 
@@ -138,7 +131,6 @@ public sealed class PresetValidator : IPresetValidator
             }
         }
 
-        // 5. Links Validation
         if (preset.Links == null)
         {
             result.AddError("links", "Links list cannot be null.");
@@ -165,14 +157,12 @@ public sealed class PresetValidator : IPresetValidator
             if (link.Volume < 0.0f || link.Volume > 2.0f)
                 result.AddError($"{path}.volume", $"Link volume {link.Volume} out of range [0.0, 2.0].", link.Id);
 
-            // Self-loop check
             if (string.Equals(link.SourceNodeId, link.TargetNodeId, StringComparison.OrdinalIgnoreCase))
             {
                 result.AddError($"{path}", $"Self-loop detected: link '{link.Id}' connects node '{link.SourceNodeId}' to itself.", link.Id);
                 continue;
             }
 
-            // Source node & port check
             if (!nodeMap.TryGetValue(link.SourceNodeId, out var sourceNode))
             {
                 result.AddError($"{path}.sourceNodeId", $"Source node '{link.SourceNodeId}' does not exist.", link.Id);
@@ -188,7 +178,6 @@ public sealed class PresetValidator : IPresetValidator
                     result.AddError($"{path}.sourcePortId", $"Source port '{link.SourcePortId}' direction must be Output, found {sPort.Direction}.", link.Id);
             }
 
-            // Target node & port check
             if (!nodeMap.TryGetValue(link.TargetNodeId, out var targetNode))
             {
                 result.AddError($"{path}.targetNodeId", $"Target node '{link.TargetNodeId}' does not exist.", link.Id);
@@ -204,7 +193,6 @@ public sealed class PresetValidator : IPresetValidator
                     result.AddError($"{path}.targetPortId", $"Target port '{link.TargetPortId}' direction must be Input, found {tPort.Direction}.", link.Id);
             }
 
-            // Duplicate endpoint link check
             string endpointKey = $"{link.SourceNodeId}:{link.SourcePortId}->{link.TargetNodeId}:{link.TargetPortId}";
             if (!connectedEndpoints.Add(endpointKey))
             {
@@ -212,7 +200,6 @@ public sealed class PresetValidator : IPresetValidator
             }
         }
 
-        // 6. DAG Cycle Detection (Kahn's Algorithm)
         if (result.IsValid && preset.Nodes.Count > 0 && preset.Links.Count > 0)
         {
             if (DetectCycleKahn(preset.Nodes, preset.Links, out var cycleNodes))
@@ -271,7 +258,6 @@ public sealed class PresetValidator : IPresetValidator
 
         if (processed < nodes.Count)
         {
-            // Collect unvisited nodes that form cycles
             cycleNodes = inDegree.Where(kv => kv.Value > 0).Select(kv => kv.Key).ToList();
             return true;
         }

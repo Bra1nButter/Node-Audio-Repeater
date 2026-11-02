@@ -24,22 +24,21 @@ public struct SpscConsumerState
 
 /// <summary>
 /// Ultra-high-performance lock-free Single-Producer Single-Consumer (SPSC) circular ring buffer.
-/// Includes atomic overrun/underrun accounting and CAS-protected backlog discard operations.
+/// Includes atomic overrun/underrun accounting, multi-channel frame alignment, and CAS-protected backlog discard.
 /// </summary>
 public sealed class LockFreeSpscRingBuffer<T> where T : struct
 {
     private readonly T[] _buffer;
     private readonly int _mask;
     private readonly int _capacity;
+    private readonly int _alignment;
 
     private SpscProducerState _producer;
     private SpscConsumerState _consumer;
 
     public int Capacity => _capacity;
+    public int Alignment => _alignment;
 
-    /// <summary>
-    /// Current number of unread items available in the buffer.
-    /// </summary>
     public int Count
     {
         get
@@ -53,26 +52,18 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         }
     }
 
-    /// <summary>
-    /// Normalized buffer fill ratio [0.0, 1.0].
-    /// </summary>
     public float FillRatio => (float)Count / _capacity;
 
-    /// <summary>
-    /// Cumulative count of read operations where insufficient samples were available.
-    /// </summary>
     public long UnderrunCount => Volatile.Read(ref _consumer.UnderrunCount);
 
-    /// <summary>
-    /// Cumulative count of write operations where insufficient space was available.
-    /// </summary>
     public long OverrunCount => Volatile.Read(ref _producer.OverrunCount);
 
-    public LockFreeSpscRingBuffer(int minimumCapacity)
+    public LockFreeSpscRingBuffer(int minimumCapacity, int elementAlignment = 1)
     {
         if (minimumCapacity <= 0 || minimumCapacity > (1 << 30))
             throw new ArgumentOutOfRangeException(nameof(minimumCapacity), minimumCapacity, "Capacity must be positive and not exceed 2^30.");
 
+        _alignment = Math.Max(1, elementAlignment);
         _capacity = (int)BitOperations.RoundUpToPowerOf2((uint)minimumCapacity);
         if (_capacity < 16) _capacity = 16;
         _mask = _capacity - 1;
@@ -82,10 +73,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         _consumer = default;
     }
 
-    /// <summary>
-    /// Writes as many elements as possible from source into the ring buffer without blocking.
-    /// Zero heap allocations, zero locks.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Write(ReadOnlySpan<T> source)
     {
@@ -103,6 +90,11 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         }
 
         int toWrite = Math.Min(source.Length, freeSpace);
+        if (_alignment > 1 && toWrite < source.Length)
+        {
+            toWrite = (toWrite / _alignment) * _alignment;
+        }
+
         if (toWrite <= 0)
         {
             Interlocked.Increment(ref _producer.OverrunCount);
@@ -130,10 +122,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         return toWrite;
     }
 
-    /// <summary>
-    /// Reads as many elements as possible from the ring buffer into destination without blocking.
-    /// Zero heap allocations, zero locks.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Read(Span<T> destination)
     {
@@ -153,6 +141,11 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
             }
 
             int toRead = Math.Min(destination.Length, available);
+            if (_alignment > 1 && toRead < destination.Length)
+            {
+                toRead = (toRead / _alignment) * _alignment;
+            }
+
             if (toRead <= 0)
             {
                 Interlocked.Increment(ref _consumer.UnderrunCount);
@@ -181,9 +174,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         }
     }
 
-    /// <summary>
-    /// Atomically advances the consumer read pointer to discard stale backlog elements and bound latency.
-    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int DiscardOldest(int maxElementsToDiscard)
     {
@@ -196,6 +186,11 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
             int available = (int)Math.Clamp(currentWrite - currentRead, 0, _capacity);
             int toDiscard = Math.Min(maxElementsToDiscard, available);
 
+            if (_alignment > 1)
+            {
+                toDiscard = (toDiscard / _alignment) * _alignment;
+            }
+
             if (toDiscard <= 0) return 0;
 
             if (Interlocked.CompareExchange(ref _consumer.ReadIndex, currentRead + toDiscard, currentRead) == currentRead)
@@ -206,9 +201,6 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         }
     }
 
-    /// <summary>
-    /// Clears the ring buffer by resetting read and write indices.
-    /// </summary>
     public void Reset()
     {
         long currentWrite = Volatile.Read(ref _producer.WriteIndex);

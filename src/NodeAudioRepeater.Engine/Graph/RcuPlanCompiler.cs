@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Graph;
-using NodeAudioRepeater.Core.Models;
 using NodeAudioRepeater.Engine.Graph.Steps;
 
 namespace NodeAudioRepeater.Engine.Graph;
@@ -43,19 +42,21 @@ public sealed partial class RcuPlanCompiler
 
         int safeBufferFrames = Math.Clamp(bufferFrameSize > 0 ? bufferFrameSize : 128, 16, 8192);
 
+        var resolvedNodeFormats = ResolveNodeFormats(graph, topoResult.OrderedNodes);
+
         var connectedOutNode = topoResult.OrderedNodes
             .OfType<OutputDeviceNode>()
             .FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
             ?? topoResult.OrderedNodes.OfType<OutputDeviceNode>().FirstOrDefault();
 
-        int masterSampleRate = connectedOutNode?.DeviceFormat.SampleRate
-            ?? topoResult.OrderedNodes.OfType<InputDeviceNode>().FirstOrDefault()?.DeviceFormat.SampleRate
-            ?? 48000;
-
-        var resolvedNodeFormats = ResolveNodeFormats(graph, topoResult.OrderedNodes);
+        int masterSampleRate = (connectedOutNode != null && resolvedNodeFormats.TryGetValue(connectedOutNode.Id, out var masterOutFmt))
+            ? masterOutFmt.SampleRate
+            : topoResult.OrderedNodes.OfType<InputDeviceNode>().FirstOrDefault()?.DeviceFormat.SampleRate
+              ?? 48000;
 
         int maxSampleRate = resolvedNodeFormats.Values.Select(f => f.SampleRate).DefaultIfEmpty(48000).Max();
         int minSampleRate = resolvedNodeFormats.Values.Select(f => f.SampleRate).DefaultIfEmpty(48000).Min();
+        int maxChannels = Math.Max(8, resolvedNodeFormats.Values.Select(f => f.Channels).DefaultIfEmpty(2).Max());
         double maxRateScale = Math.Max(1.0, (double)maxSampleRate / Math.Max(8000, Math.Min(masterSampleRate, minSampleRate)));
 
         int maxScratchFramesPerBuffer = (int)Math.Ceiling(Math.Max(safeBufferFrames * 4, 4096) * maxRateScale) + 64;
@@ -72,15 +73,16 @@ public sealed partial class RcuPlanCompiler
         int currentSlot = 0;
         var nodeOutputSlots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Compile Input Capture Nodes
         foreach (var node in topoResult.OrderedNodes.OfType<InputDeviceNode>())
         {
             var inFormat = resolvedNodeFormats[node.Id];
             int requiredCapCapacity = Math.Max(safeBufferFrames * 16, 16384) * inFormat.Channels;
             var prevCapBuffer = previousPlan?.GetCaptureBuffer(node.Id);
-            var ringBuffer = (prevCapBuffer != null && prevCapBuffer.Capacity >= requiredCapCapacity)
+            var ringBuffer = (prevCapBuffer != null &&
+                              prevCapBuffer.Capacity >= requiredCapCapacity &&
+                              prevCapBuffer.Alignment == inFormat.Channels)
                 ? prevCapBuffer
-                : new LockFreeSpscRingBuffer<float>(requiredCapCapacity);
+                : new LockFreeSpscRingBuffer<float>(requiredCapCapacity, inFormat.Channels);
 
             captureBuffers[node.Id] = ringBuffer;
 
@@ -106,7 +108,6 @@ public sealed partial class RcuPlanCompiler
             steps.Add(volStep);
         }
 
-        // 2. Compile Intermediate Processors & Summing Buses
         foreach (var node in topoResult.OrderedNodes.Where(n => n.NodeType != AudioNodeType.InputDevice))
         {
             var incomingLinks = graph.GetIncomingLinks(node.Id).ToList();
@@ -130,7 +131,6 @@ public sealed partial class RcuPlanCompiler
                 int processedSlot = sourceSlot;
                 int currentChannels = sourceFormat.Channels;
 
-                // Step A: Resampling whenever source sample rate != target node sample rate
                 if (sourceFormat.SampleRate != nodeSampleRate)
                 {
                     int resampleOutSlot = currentSlot++;
@@ -152,7 +152,7 @@ public sealed partial class RcuPlanCompiler
                     }
 
                     resamplers[link.Id] = resampler;
-                    ownedDisposables.Add((IDisposable)resampler);
+                    ownedDisposables.Add(resampler);
 
                     steps.Add(new ResampleStep(
                         link.Id,
@@ -166,7 +166,6 @@ public sealed partial class RcuPlanCompiler
                     processedSlot = resampleOutSlot;
                 }
 
-                // Step B: Channel Matrix Mapping
                 bool needsChannelMap = currentChannels != nodeChannels || link.ConversionMetadata?.ChannelMatrix != null;
                 if (needsChannelMap)
                 {
@@ -182,7 +181,6 @@ public sealed partial class RcuPlanCompiler
                     currentChannels = nodeChannels;
                 }
 
-                // Ensure dedicated link scratch slot (Fan-out isolation)
                 if (processedSlot == sourceSlot)
                 {
                     int isolatedSlot = currentSlot++;
@@ -190,12 +188,10 @@ public sealed partial class RcuPlanCompiler
                     processedSlot = isolatedSlot;
                 }
 
-                // Step C: Route Link Volume Smoother
                 var linkVolume = ResolveVolumeController(link.Id, link.Volume, link.IsMuted, nodeSampleRate, previousPlan);
                 volumeControllers[link.Id] = linkVolume;
                 steps.Add(new VolumeStep(link.Id, linkVolume, null, processedSlot, nodeChannels));
 
-                // Step D: Mix/Accumulate into Target Mixer Bus
                 steps.Add(new MixStep($"SumTo:{node.Name}", processedSlot, targetMixSlot, nodeChannels, clearDestinationFirst: isFirstSource));
                 isFirstSource = false;
             }
@@ -205,7 +201,6 @@ public sealed partial class RcuPlanCompiler
                 steps.Add(new ClearSlotStep(node.Name, targetMixSlot, nodeChannels, nodeSampleRate, masterSampleRate));
             }
 
-            // Step E: Node Master Bus Volume & Limiter
             var nodeVolume = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, nodeSampleRate, previousPlan);
             volumeControllers[node.Id] = nodeVolume;
 
@@ -219,21 +214,22 @@ public sealed partial class RcuPlanCompiler
             nodeVolumeSteps[node.Id] = nodeVolStep;
             steps.Add(nodeVolStep);
 
-            // Step F: Output Device Render Step
             if (node is OutputDeviceNode outDevice)
             {
-                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, 16384) * outDevice.DeviceFormat.Channels;
+                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, 16384) * nodeChannels;
                 var prevRenBuffer = previousPlan?.GetRenderBuffer(outDevice.Id);
-                var renderRingBuffer = (prevRenBuffer != null && prevRenBuffer.Capacity >= requiredRenCapacity)
+                var renderRingBuffer = (prevRenBuffer != null &&
+                                        prevRenBuffer.Capacity >= requiredRenCapacity &&
+                                        prevRenBuffer.Alignment == nodeChannels)
                     ? prevRenBuffer
-                    : new LockFreeSpscRingBuffer<float>(requiredRenCapacity);
+                    : new LockFreeSpscRingBuffer<float>(requiredRenCapacity, nodeChannels);
 
                 renderBuffers[outDevice.Id] = renderRingBuffer;
-                steps.Add(new RenderStep(outDevice.Name, renderRingBuffer, targetMixSlot, outDevice.DeviceFormat.Channels));
+                steps.Add(new RenderStep(outDevice.Name, renderRingBuffer, targetMixSlot, nodeChannels));
             }
         }
 
-        var pool = new AudioScratchBufferPool(Math.Max(currentSlot, 4), maxScratchFramesPerBuffer, maxChannelsPerSlot: 8);
+        var pool = new AudioScratchBufferPool(Math.Max(currentSlot, 4), maxScratchFramesPerBuffer, maxChannelsPerSlot: maxChannels);
 
         return new GraphExecutionPlan(
             generation,
