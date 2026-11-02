@@ -41,28 +41,28 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 
     private void WireNotifications()
     {
-        _notificationClient.DeviceAdded += (_, e) =>
+        _notificationClient.DeviceAdded += (sender, e) =>
         {
             _deviceCache.TryRemove(e.DeviceId, out _);
             DeviceAdded?.Invoke(this, new DeviceHotplugEventArgs(e.DeviceId, isAdded: true));
             DeviceStateChanged?.Invoke(this, new CoreDeviceStateChangedEventArgs(e.DeviceId, CoreDeviceStateChangeType.Added));
         };
 
-        _notificationClient.DeviceRemoved += (_, e) =>
+        _notificationClient.DeviceRemoved += (sender, e) =>
         {
             _deviceCache.TryRemove(e.DeviceId, out _);
             DeviceRemoved?.Invoke(this, new DeviceHotplugEventArgs(e.DeviceId, isAdded: false));
             DeviceStateChanged?.Invoke(this, new CoreDeviceStateChangedEventArgs(e.DeviceId, CoreDeviceStateChangeType.Removed));
         };
 
-        _notificationClient.DeviceStateChanged += (_, e) =>
+        _notificationClient.DeviceStateChanged += (sender, e) =>
         {
             _deviceCache.TryRemove(e.DeviceId, out _);
             var changeType = e.NewState == DeviceState.Active ? CoreDeviceStateChangeType.Added : CoreDeviceStateChangeType.StateChanged;
             DeviceStateChanged?.Invoke(this, new CoreDeviceStateChangedEventArgs(e.DeviceId, changeType));
         };
 
-        _notificationClient.DefaultDeviceChanged += (_, e) =>
+        _notificationClient.DefaultDeviceChanged += (sender, e) =>
         {
             var isCapture = e.Flow == DataFlow.Capture;
             var role = (CoreAudioDeviceRole)e.Role;
@@ -149,7 +149,7 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 
     private AudioDeviceInfo GetOrCreateDeviceInfo(MMDevice dev, bool isCapture)
     {
-        return _deviceCache.GetOrAdd(dev.ID, _ =>
+        return _deviceCache.GetOrAdd(dev.ID, id =>
         {
             using var audioClient = dev.CreateAudioClient();
             var mixFormat = audioClient.MixFormat;
