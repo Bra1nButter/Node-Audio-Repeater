@@ -101,7 +101,7 @@
                     </Button>
                 </StackPanel>
 
-                <!-- Cluster 6: Presets, Template Reset & Application Settings -->
+                <!-- Cluster 6: Presets, Template Reset, Settings & Background Tray Mode -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,4">
                     <Button Content="💾 Сохранить" Command="{Binding SavePresetToFileCommand}" Margin="0,0,4,0"/>
                     <Button Content="📂 Загрузить" Command="{Binding LoadPresetFromFileCommand}" Margin="0,0,4,0"/>
@@ -109,7 +109,12 @@
                     <Button x:Name="OpenSettingsButton"
                             Content="⚙ Настройки"
                             ToolTip="Настройки приложения и автозапуска с Windows"
-                            Command="{Binding OpenSettingsCommand}"/>
+                            Command="{Binding OpenSettingsCommand}"
+                            Margin="0,0,4,0"/>
+                    <Button x:Name="MinimizeToTrayButton"
+                            Content="🔽 В трей"
+                            ToolTip="Свернуть окно в системный трей и перевести программу в экономичный фоновый режим"
+                            Command="{Binding MinimizeToTrayCommand}"/>
                 </StackPanel>
             </WrapPanel>
         </Border>
@@ -157,6 +162,7 @@
                             <MenuItem Header="🔍 Сбросить масштаб (1:1)" Command="{Binding ResetZoomCommand}"/>
                             <MenuItem Header="🗺 Показать / скрыть миникарту" Command="{Binding ToggleMinimapCommand}"/>
                             <Separator/>
+                            <MenuItem Header="🔽 Свернуть в системный трей (фоновый режим)" Command="{Binding MinimizeToTrayCommand}"/>
                             <MenuItem Header="⚙ Настройки приложения..." Command="{Binding OpenSettingsCommand}"/>
                             <MenuItem Header="🗑 Очистить весь граф" Command="{Binding ClearGraphCommand}"/>
                         </ContextMenu>
@@ -182,7 +188,7 @@
                         </DrawingBrush>
                     </Canvas.Background>
 
-                    <!-- Connections (Wires) -->
+                    <!-- Connections (Wires) with Wide 20px Hitbox & Hover/Selection Feedback -->
                     <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="10">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -191,23 +197,52 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
-                                <Path Data="{Binding BezierPathGeometry}"
-                                      Stroke="{StaticResource AccentCyanBrush}"
-                                      StrokeThickness="3"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"
-                                      Opacity="0.92"
-                                      Cursor="Hand"
+                                <Grid Cursor="Hand"
+                                      Background="Transparent"
                                       MouseDown="OnConnectionMouseDown">
-                                    <Path.ContextMenu>
+                                    <Grid.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="🔇 Включить / выключить Mute маршрута" Click="OnToggleConnectionMuteClick"/>
                                             <MenuItem Header="🎚 Сбросить громкость маршрута (100%)" Click="OnResetConnectionVolumeClick"/>
                                             <Separator/>
                                             <MenuItem Header="🗑 Удалить соединение" Click="OnDeleteConnectionMenuClick"/>
                                         </ContextMenu>
-                                    </Path.ContextMenu>
-                                </Path>
+                                    </Grid.ContextMenu>
+
+                                    <!-- 1. Wide Invisible Hitbox Path (20px wide = 10px tolerance on each side of the wire!) -->
+                                    <Path x:Name="WireHitboxPath"
+                                          Data="{Binding BezierPathGeometry}"
+                                          Stroke="#01000000"
+                                          StrokeThickness="20"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"/>
+
+                                    <!-- 2. Visible Wire Path -->
+                                    <Path x:Name="VisibleWirePath"
+                                          Data="{Binding BezierPathGeometry}"
+                                          Stroke="{StaticResource AccentCyanBrush}"
+                                          StrokeThickness="3"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Opacity="0.92"
+                                          IsHitTestVisible="False"/>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#717182"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeDashArray" Value="3 2"/>
+                                    </DataTrigger>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#7DD3FC"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.8"/>
+                                        <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
+                                    </Trigger>
+                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#FFFFFF"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.8"/>
+                                        <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -267,7 +302,7 @@
                                         </Border.RenderTransform>
                                     </Border>
 
-                                    <!-- Separate Shadow Layer (Prevents WPF Bitmap Effect Blur on Node Text at any Zoom!) -->
+                                    <!-- Separate Shadow Layer -->
                                     <Border x:Name="NodeShadowLayer"
                                             Background="{StaticResource CardBrush}"
                                             CornerRadius="8"
@@ -306,7 +341,7 @@
                                         <Grid Margin="11">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto"/> <!-- 0: Header -->
-                                                <RowDefinition Height="24"/>   <!-- 1: Fixed-Height Status / XRun / Error Row (NO LAYOUT JITTER!) -->
+                                                <RowDefinition Height="24"/>   <!-- 1: Fixed-Height Status / XRun / Error Row -->
                                                 <RowDefinition Height="Auto"/> <!-- 2: dB VU Meter + Scale + Peak Hold + Clip -->
                                                 <RowDefinition Height="Auto"/> <!-- 3: Dynamic Input/Output Pins -->
                                                 <RowDefinition Height="Auto"/> <!-- 4: Controls -->
@@ -361,7 +396,7 @@
                                                 </StackPanel>
                                             </Grid>
 
-                                            <!-- 1: Fixed-Height Status & XRun/Error Banner (Height="20" + Margin="0,0,0,4" = 24px constant, zero vertical shake) -->
+                                            <!-- 1: Fixed-Height Status & XRun/Error Banner -->
                                             <Border Grid.Row="1"
                                                     Height="20"
                                                     Margin="0,0,0,4"
@@ -408,9 +443,8 @@
                                                 </TextBlock>
                                             </Border>
 
-                                            <!-- 2: 3-Color dB VU Meter with Fixed-Width Monospace Readout, 5s Local Maximum & Sticky CLIP -->
+                                            <!-- 2: 3-Color dB VU Meter -->
                                             <StackPanel Grid.Row="2" Margin="0,2,0,8">
-                                                <!-- Fixed-Column Monospace Numeric Readout (Prevents Horizontal Text Jumping!) -->
                                                 <Grid Margin="0,0,0,3">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="82"/>
@@ -463,7 +497,6 @@
                                                     </Border>
                                                 </Grid>
 
-                                                <!-- 3-Zone Segmented Meter Track (268px wide) -->
                                                 <Border Width="268" Height="10" Background="#121216" BorderBrush="#383846" BorderThickness="1" CornerRadius="3" ClipToBounds="True" HorizontalAlignment="Left">
                                                     <Grid Width="268" Height="8">
                                                         <Canvas Width="268" Height="8" IsHitTestVisible="False">
@@ -483,7 +516,6 @@
                                                             <Rectangle Canvas.Left="234.5" Width="1" Height="8" Fill="#55000000"/>
                                                             <Rectangle Canvas.Left="251.25" Width="1.2" Height="8" Fill="#AA000000"/>
 
-                                                            <!-- 5-Second Local Maximum (Peak Hold) Marker -->
                                                             <Rectangle Canvas.Left="{Binding PeakHoldOffset}"
                                                                        Width="2.5" Height="8"
                                                                        Fill="#FFFFFF"
@@ -492,7 +524,6 @@
                                                     </Grid>
                                                 </Border>
 
-                                                <!-- Decibel Scale Markings (-48, -36, -24, -12, -6, -3, 0 dB) -->
                                                 <Canvas Width="268" Height="13" Margin="0,2,0,0" HorizontalAlignment="Left" IsHitTestVisible="False">
                                                     <TextBlock Canvas.Left="0" Text="-48" FontSize="9.5" FontWeight="SemiBold" Foreground="#10B981"/>
                                                     <TextBlock Canvas.Left="58" Text="-36" FontSize="9.5" FontWeight="SemiBold" Foreground="#10B981"/>
@@ -563,7 +594,7 @@
                                                 </ItemsControl>
                                             </Grid>
 
-                                            <!-- 4: Controls: Device Selector, Volume Fader, and Repeater-Only Quality/Format Controls -->
+                                            <!-- 4: Controls -->
                                             <StackPanel Grid.Row="4">
                                                 <!-- Input Capture Device Selector -->
                                                 <Grid Margin="0,0,0,6" Visibility="{Binding IsInputDevice, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -593,7 +624,7 @@
                                                               DisplayMemberPath="Name"/>
                                                 </Grid>
 
-                                                <!-- Volume Fader (Kept on all nodes) -->
+                                                <!-- Volume Fader -->
                                                 <Grid Margin="0,0,0,6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
@@ -1211,7 +1242,7 @@
                   Background="#B3000000"
                   Visibility="{Binding IsSettingsOpen, Converter={StaticResource BooleanToVisibilityConverter}}"
                   Panel.ZIndex="100">
-                <Border Width="520"
+                <Border Width="540"
                         VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         Background="{StaticResource SurfaceBrush}"
@@ -1238,7 +1269,11 @@
 
                         <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Система и автозапуск" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Система, автозапуск и фоновый режим (Трей)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>
+                                <CheckBox x:Name="MinimizeToTrayCheckBox"
+                                          Content="Сворачивать в системный трей (экономичный фоновый режим) при закрытии окна (✕)"
+                                          IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}"
+                                          Margin="0,0,0,8"/>
                                 <CheckBox x:Name="AutoStartWindowsCheckBox"
                                           Content="Запускать автоматически вместе с Windows (Реестр CurrentVersion\Run)"
                                           IsChecked="{Binding AutoStartWithWindows, Mode=TwoWay}"
@@ -1246,7 +1281,7 @@
                                 <CheckBox Content="Автоматически запускать аудиодвижок повторителя при старте"
                                           IsChecked="{Binding AutoStartEngineOnLaunch, Mode=TwoWay}"
                                           Margin="0,0,0,8"/>
-                                <CheckBox Content="Запускать окно приложения в свернутом режиме"
+                                <CheckBox Content="Запускать приложение сразу в фоновом режиме (в системном трее)"
                                           IsChecked="{Binding StartMinimized, Mode=TwoWay}"/>
                             </StackPanel>
                         </Border>

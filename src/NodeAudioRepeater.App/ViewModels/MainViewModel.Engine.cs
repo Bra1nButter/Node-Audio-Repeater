@@ -234,21 +234,25 @@ public sealed partial class MainViewModel
 
         if (!_isRunning)
         {
-            foreach (var n in Nodes)
+            if (!_isInBackgroundTrayMode)
             {
-                if (n.PeakLevel > 0f)
+                foreach (var n in Nodes)
                 {
-                    n.UpdatePeakLevel(0f, now);
-                }
-                else if (n.PeakHoldLevel > 0f && n.PeakHoldTimestamp.HasValue &&
-                         (now - n.PeakHoldTimestamp.Value).TotalSeconds >= NodeViewModel.PeakHoldDurationSeconds)
-                {
-                    n.UpdatePeakLevel(0f, now);
+                    if (n.PeakLevel > 0f)
+                    {
+                        n.UpdatePeakLevel(0f, now);
+                    }
+                    else if (n.PeakHoldLevel > 0f && n.PeakHoldTimestamp.HasValue &&
+                             (now - n.PeakHoldTimestamp.Value).TotalSeconds >= NodeViewModel.PeakHoldDurationSeconds)
+                    {
+                        n.UpdatePeakLevel(0f, now);
+                    }
                 }
             }
             return;
         }
 
+        // Always update global & per-node Underruns/Overruns and errors even when minimized to tray!
         var stats = _audioService.GetStats();
         Underruns = stats.Underruns;
         Overruns = stats.Overruns;
@@ -256,21 +260,8 @@ public sealed partial class MainViewModel
 
         foreach (var n in Nodes)
         {
-            float enginePeak = _audioService.GetPeakLevel(n.Id);
-            float smoothedPeak;
-            if (enginePeak >= n.PeakLevel)
-            {
-                smoothedPeak = enginePeak;
-            }
-            else
-            {
-                // Smooth logarithmic dB decay (~1.1 dB per 25ms frame = ~44 dB/sec release)
-                smoothedPeak = n.PeakLevel * 0.88f;
-                if (smoothedPeak < 0.0039f) smoothedPeak = 0f; // Below -48 dB floor
-                if (enginePeak > smoothedPeak) smoothedPeak = enginePeak;
-            }
-
-            n.UpdatePeakLevel(smoothedPeak, now);
+            var (nodeUnderruns, nodeOverruns) = _audioService.GetNodeXrunCounts(n.Id);
+            n.UpdateXrunState(nodeUnderruns, nodeOverruns, now);
 
             string? err = _audioService.GetNodeError(n.Id);
             if (!string.IsNullOrWhiteSpace(err))
@@ -282,8 +273,31 @@ public sealed partial class MainViewModel
                 n.ClearError();
             }
 
-            var (nodeUnderruns, nodeOverruns) = _audioService.GetNodeXrunCounts(n.Id);
-            n.UpdateXrunState(nodeUnderruns, nodeOverruns, now);
+            float enginePeak = _audioService.GetPeakLevel(n.Id);
+            if (_isInBackgroundTrayMode)
+            {
+                // In background tray mode, still capture sticky CLIP (>= 1.0f) without animating UI bars
+                if (enginePeak >= 1.0f)
+                {
+                    n.UpdatePeakLevel(enginePeak, now);
+                }
+            }
+            else
+            {
+                float smoothedPeak;
+                if (enginePeak >= n.PeakLevel)
+                {
+                    smoothedPeak = enginePeak;
+                }
+                else
+                {
+                    smoothedPeak = n.PeakLevel * 0.88f;
+                    if (smoothedPeak < 0.0039f) smoothedPeak = 0f;
+                    if (enginePeak > smoothedPeak) smoothedPeak = enginePeak;
+                }
+
+                n.UpdatePeakLevel(smoothedPeak, now);
+            }
         }
     }
 

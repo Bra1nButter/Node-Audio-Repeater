@@ -17,6 +17,7 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
+/// Supports Background Tray Mode with RAM compaction while continuously tracking XRun and Clip diagnostics.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -43,6 +44,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
     private bool _isRunning;
+    private bool _isInBackgroundTrayMode;
     private int _masterBufferFrameSize = 64;
     private double _measuredLatencyMs = 1.33;
     private int _sampleRate = 48000;
@@ -70,6 +72,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _autoStartWithWindows;
     private bool _autoStartEngineOnLaunch;
     private bool _startMinimized;
+    private bool _minimizeToTrayOnClose = true;
     private bool _enableXrunProtection = true;
     private bool _enableExclusiveModeByDefault;
     private bool _autoCreateRepeaterOnDirectConnect = true;
@@ -79,6 +82,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private NodePinViewModel? _pendingConnectionSource;
 
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+    public Action? OnMinimizeToTrayRequested { get; set; }
 
     public AudioRoutingStateStore StateStore => _stateStore;
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
@@ -96,6 +100,12 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
     public static int[] AvailableChannels => [1, 2, 6, 8];
+
+    public bool IsInBackgroundTrayMode
+    {
+        get => _isInBackgroundTrayMode;
+        private set => SetProperty(ref _isInBackgroundTrayMode, value);
+    }
 
     public bool AutoCreateRepeaterOnDirectConnect
     {
@@ -187,6 +197,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         set
         {
             if (SetProperty(ref _startMinimized, value))
+                SaveAppSettings();
+        }
+    }
+
+    public bool MinimizeToTrayOnClose
+    {
+        get => _minimizeToTrayOnClose;
+        set
+        {
+            if (SetProperty(ref _minimizeToTrayOnClose, value))
                 SaveAppSettings();
         }
     }
@@ -369,6 +389,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public RelayCommand SaveSettingsCommand { get; }
     public RelayCommand ToggleMinimapCommand { get; }
     public RelayCommand ResetXrunCountersCommand { get; }
+    public RelayCommand MinimizeToTrayCommand { get; }
 
     public MainViewModel(
         DesktopAudioService? audioService = null,
@@ -448,6 +469,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             Overruns = 0;
             StatusMessage = "Счетчики XRun и индикаторы клиппинга сброшены.";
         });
+        MinimizeToTrayCommand = new RelayCommand(() => OnMinimizeToTrayRequested?.Invoke());
 
         LoadAppSettings();
         SubscribeToDeviceEvents();
@@ -460,6 +482,26 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         };
         _meterTimer.Tick += OnMeterTick;
         _meterTimer.Start();
+    }
+
+    public void EnterBackgroundMode()
+    {
+        if (_isInBackgroundTrayMode) return;
+        IsInBackgroundTrayMode = true;
+
+        // Slow down telemetry timer to 500ms so XRun counters, errors, and sticky CLIP are still tracked
+        // with zero UI rendering overhead
+        _meterTimer.Interval = TimeSpan.FromMilliseconds(500);
+        MemoryOptimizer.OptimizeForBackgroundMode();
+    }
+
+    public void ExitBackgroundMode()
+    {
+        if (!_isInBackgroundTrayMode) return;
+        IsInBackgroundTrayMode = false;
+
+        _meterTimer.Interval = TimeSpan.FromMilliseconds(25);
+        UpdateNodeTelemetry();
     }
 
     public void Dispose()

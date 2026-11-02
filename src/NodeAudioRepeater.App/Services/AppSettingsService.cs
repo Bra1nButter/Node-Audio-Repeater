@@ -11,6 +11,7 @@ public sealed class AppSettingsModel
     public bool AutoStartWithWindows { get; set; }
     public bool AutoStartEngineOnLaunch { get; set; }
     public bool StartMinimized { get; set; }
+    public bool MinimizeToTrayOnClose { get; set; } = true;
     public int DefaultBufferFrameSize { get; set; } = 64;
     public bool EnableXrunProtection { get; set; } = true;
     public bool EnableExclusiveModeByDefault { get; set; }

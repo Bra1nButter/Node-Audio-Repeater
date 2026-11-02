@@ -1,20 +1,21 @@
+using System;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.App.ViewModels;
 
 namespace NodeAudioRepeater.App;
 
 /// <summary>
-/// Main application window.
-/// Split across:
-/// - MainWindow.xaml.cs (Lifecycle, ViewModel synchronization, view mode switching & menu actions)
-/// - MainWindow.CanvasInteraction.cs (Node drag, pin cable drag, pan/zoom & minimap navigation)
+/// Main application window with System Tray & Background Hibernation Mode support.
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _viewModel;
+    private readonly TrayIconService _trayIconService;
+    private bool _isExplicitExitRequested;
 
     public MainViewModel ViewModel => _viewModel;
 
@@ -28,12 +29,38 @@ public partial class MainWindow : Window
         _viewModel = viewModel ?? new MainViewModel();
         DataContext = _viewModel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.OnMinimizeToTrayRequested = MoveToBackgroundTray;
         SyncTransformsFromViewModel();
 
+        _trayIconService = new TrayIconService
+        {
+            IsEngineRunningProvider = () => _viewModel.IsRunning,
+            XrunStatsProvider = () => (_viewModel.Underruns, _viewModel.Overruns)
+        };
+        _trayIconService.RestoreRequested += (_, _) => Dispatcher.Invoke(RestoreFromBackgroundTray);
+        _trayIconService.ToggleEngineRequested += (_, _) => Dispatcher.Invoke(() =>
+        {
+            _viewModel.TogglePlayback();
+            UpdateTrayTooltip();
+        });
+        _trayIconService.ResetXrunRequested += (_, _) => Dispatcher.Invoke(() =>
+        {
+            _viewModel.ResetXrunCountersCommand.Execute(null);
+            UpdateTrayTooltip();
+        });
+        _trayIconService.ExitRequested += (_, _) => Dispatcher.Invoke(() =>
+        {
+            _isExplicitExitRequested = true;
+            Close();
+        });
+
         Loaded += OnMainWindowLoaded;
+        Closing += OnMainWindowClosing;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.OnMinimizeToTrayRequested = null;
+            _trayIconService.Dispose();
             if (viewModel == null)
             {
                 _viewModel.Dispose();
@@ -49,15 +76,52 @@ public partial class MainWindow : Window
             _viewModel.ViewportHeight = CanvasViewport.ActualHeight;
         }
 
-        if (_viewModel.StartMinimized)
-        {
-            WindowState = WindowState.Minimized;
-        }
-
         if (_viewModel.AutoStartEngineOnLaunch && !_viewModel.IsRunning)
         {
             _viewModel.StartEngine();
         }
+
+        if (_viewModel.StartMinimized)
+        {
+            MoveToBackgroundTray();
+        }
+    }
+
+    private void OnMainWindowClosing(object? sender, CancelEventArgs e)
+    {
+        // Only intercept close (X) when MinimizeToTrayOnClose is enabled and user did not click 'Exit' from Tray
+        if (!_isExplicitExitRequested && _viewModel.MinimizeToTrayOnClose)
+        {
+            e.Cancel = true;
+            MoveToBackgroundTray();
+        }
+    }
+
+    public void MoveToBackgroundTray()
+    {
+        UpdateTrayTooltip();
+        _trayIconService.Show();
+        Hide();
+        _viewModel.EnterBackgroundMode();
+    }
+
+    public void RestoreFromBackgroundTray()
+    {
+        _viewModel.ExitBackgroundMode();
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        Focus();
+        _trayIconService.Hide();
+    }
+
+    private void UpdateTrayTooltip()
+    {
+        string state = _viewModel.IsRunning ? "Активен" : "Остановлен";
+        _trayIconService.UpdateTooltip($"Node Audio Repeater ({state}) | XRun: {_viewModel.Underruns} / {_viewModel.Overruns}");
     }
 
     private void OnCanvasViewportSizeChanged(object sender, SizeChangedEventArgs e)
@@ -74,6 +138,11 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MainViewModel.CanvasScale) or nameof(MainViewModel.CanvasTranslateX) or nameof(MainViewModel.CanvasTranslateY))
         {
             SyncTransformsFromViewModel();
+        }
+        else if (_viewModel.IsInBackgroundTrayMode &&
+                 e.PropertyName is nameof(MainViewModel.Underruns) or nameof(MainViewModel.Overruns) or nameof(MainViewModel.IsRunning))
+        {
+            UpdateTrayTooltip();
         }
     }
 

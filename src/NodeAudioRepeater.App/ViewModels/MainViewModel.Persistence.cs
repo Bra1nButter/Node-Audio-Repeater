@@ -16,6 +16,7 @@ public sealed partial class MainViewModel
         _autoStartWithWindows = s.AutoStartWithWindows;
         _autoStartEngineOnLaunch = s.AutoStartEngineOnLaunch;
         _startMinimized = s.StartMinimized;
+        _minimizeToTrayOnClose = s.MinimizeToTrayOnClose;
         _masterBufferFrameSize = Math.Clamp(s.DefaultBufferFrameSize > 0 ? s.DefaultBufferFrameSize : 64, 16, 4096);
         _enableXrunProtection = s.EnableXrunProtection;
         _enableExclusiveModeByDefault = s.EnableExclusiveModeByDefault;
@@ -31,6 +32,7 @@ public sealed partial class MainViewModel
             AutoStartWithWindows = _autoStartWithWindows,
             AutoStartEngineOnLaunch = _autoStartEngineOnLaunch,
             StartMinimized = _startMinimized,
+            MinimizeToTrayOnClose = _minimizeToTrayOnClose,
             DefaultBufferFrameSize = _masterBufferFrameSize,
             EnableXrunProtection = _enableXrunProtection,
             EnableExclusiveModeByDefault = _enableExclusiveModeByDefault,
