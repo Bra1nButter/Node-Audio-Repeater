@@ -17,7 +17,7 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
-/// Supports Background Tray Mode with RAM compaction while continuously tracking XRun and Clip diagnostics.
+/// Supports glitch-free Background Tray Mode while continuously tracking XRun and Clip diagnostics.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -489,10 +489,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (_isInBackgroundTrayMode) return;
         IsInBackgroundTrayMode = true;
 
-        // Slow down telemetry timer to 500ms so XRun counters, errors, and sticky CLIP are still tracked
-        // with zero UI rendering overhead
         _meterTimer.Interval = TimeSpan.FromMilliseconds(500);
-        MemoryOptimizer.OptimizeForBackgroundMode();
+        MemoryOptimizer.OptimizeForBackgroundMode(_isRunning);
     }
 
     public void ExitBackgroundMode()

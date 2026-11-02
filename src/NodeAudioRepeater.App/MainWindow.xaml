@@ -188,7 +188,7 @@
                         </DrawingBrush>
                     </Canvas.Background>
 
-                    <!-- Connections (Wires) with Wide 20px Hitbox & Hover/Selection Feedback -->
+                    <!-- Connections (Wires): Contour-Only 9px Stroke Hitbox (Fill={x:Null}, Grid Background={x:Null} so bounding box is NEVER hit-testable!) -->
                     <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="10">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -197,29 +197,31 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
-                                <Grid Cursor="Hand"
-                                      Background="Transparent"
-                                      MouseDown="OnConnectionMouseDown">
-                                    <Grid.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="🔇 Включить / выключить Mute маршрута" Click="OnToggleConnectionMuteClick"/>
-                                            <MenuItem Header="🎚 Сбросить громкость маршрута (100%)" Click="OnResetConnectionVolumeClick"/>
-                                            <Separator/>
-                                            <MenuItem Header="🗑 Удалить соединение" Click="OnDeleteConnectionMenuClick"/>
-                                        </ContextMenu>
-                                    </Grid.ContextMenu>
-
-                                    <!-- 1. Wide Invisible Hitbox Path (20px wide = 10px tolerance on each side of the wire!) -->
+                                <Grid Background="{x:Null}">
+                                    <!-- 1. Contour-Only Invisible Stroke Hitbox (9px wide along the curve only, Fill is null!) -->
                                     <Path x:Name="WireHitboxPath"
                                           Data="{Binding BezierPathGeometry}"
-                                          Stroke="#01000000"
-                                          StrokeThickness="20"
+                                          Fill="{x:Null}"
+                                          Stroke="Transparent"
+                                          StrokeThickness="9"
                                           StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"/>
+                                          StrokeEndLineCap="Round"
+                                          Cursor="Hand"
+                                          MouseDown="OnConnectionMouseDown">
+                                        <Path.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="🔇 Включить / выключить Mute маршрута" Click="OnToggleConnectionMuteClick"/>
+                                                <MenuItem Header="🎚 Сбросить громкость маршрута (100%)" Click="OnResetConnectionVolumeClick"/>
+                                                <Separator/>
+                                                <MenuItem Header="🗑 Удалить соединение" Click="OnDeleteConnectionMenuClick"/>
+                                            </ContextMenu>
+                                        </Path.ContextMenu>
+                                    </Path>
 
                                     <!-- 2. Visible Wire Path -->
                                     <Path x:Name="VisibleWirePath"
                                           Data="{Binding BezierPathGeometry}"
+                                          Fill="{x:Null}"
                                           Stroke="{StaticResource AccentCyanBrush}"
                                           StrokeThickness="3"
                                           StrokeStartLineCap="Round"
@@ -232,14 +234,14 @@
                                         <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#717182"/>
                                         <Setter TargetName="VisibleWirePath" Property="StrokeDashArray" Value="3 2"/>
                                     </DataTrigger>
-                                    <Trigger Property="IsMouseOver" Value="True">
+                                    <Trigger SourceName="WireHitboxPath" Property="IsMouseOver" Value="True">
                                         <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#7DD3FC"/>
-                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.8"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.2"/>
                                         <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
                                     </Trigger>
                                     <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                         <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#FFFFFF"/>
-                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.8"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.2"/>
                                         <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
                                     </DataTrigger>
                                 </DataTemplate.Triggers>
@@ -250,6 +252,7 @@
                     <!-- Pending Drag Cable -->
                     <Path x:Name="PendingCablePath"
                           Panel.ZIndex="15"
+                          Fill="{x:Null}"
                           Stroke="{StaticResource AccentAmberBrush}"
                           StrokeThickness="2.5"
                           StrokeDashArray="4 2"

@@ -2,12 +2,14 @@ using System;
 using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace NodeAudioRepeater.App.Services;
 
 /// <summary>
-/// Compacts managed heaps (including Large Object Heap) and trims the OS Working Set
-/// when the application transitions into background tray mode.
+/// Manages memory optimization when transitioning into background tray mode.
+/// When real-time audio is streaming, uses strictly non-blocking concurrent GC and avoids
+/// EmptyWorkingSet so that active WASAPI ring buffers and DSP pages never suffer page faults or STW pauses.
 /// </summary>
 public static class MemoryOptimizer
 {
@@ -15,46 +17,43 @@ public static class MemoryOptimizer
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool EmptyWorkingSet(IntPtr hProcess);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetProcessWorkingSetSizeEx(
-        IntPtr hProcess,
-        IntPtr dwMinimumWorkingSetSize,
-        IntPtr dwMaximumWorkingSetSize,
-        uint flags);
-
-    public static void OptimizeForBackgroundMode()
+    public static void OptimizeForBackgroundMode(bool isAudioEngineRunning = true)
     {
-        try
+        if (isAudioEngineRunning)
         {
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-
-            if (OperatingSystem.IsWindows())
+            // Audio engine is actively streaming low-latency buffers:
+            // Run a non-blocking, non-compacting background GC on a thread-pool thread
+            // and DO NOT evict physical Working Set pages, preventing page faults and audio stutter.
+            _ = Task.Run(() =>
             {
-                using var currentProcess = Process.GetCurrentProcess();
-                IntPtr handle = currentProcess.Handle;
                 try
                 {
-                    SetProcessWorkingSetSizeEx(handle, new IntPtr(-1), new IntPtr(-1), 0);
+                    GC.Collect(1, GCCollectionMode.Optimized, blocking: false, compacting: false);
                 }
                 catch
                 {
                 }
+            });
+            return;
+        }
 
-                try
+        // Audio engine is stopped: safe to compact heaps and trim unused UI working set pages in background.
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: true);
+
+                if (OperatingSystem.IsWindows())
                 {
-                    EmptyWorkingSet(handle);
-                }
-                catch
-                {
+                    using var currentProcess = Process.GetCurrentProcess();
+                    EmptyWorkingSet(currentProcess.Handle);
                 }
             }
-        }
-        catch
-        {
-        }
+            catch
+            {
+            }
+        });
     }
 }
