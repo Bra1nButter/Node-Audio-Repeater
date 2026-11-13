@@ -219,8 +219,12 @@ public sealed partial class MainViewModel
             return;
         }
 
-        var outPin = SelectedNewRouteSource.OutputPins.LastOrDefault() ?? SelectedNewRouteSource.OutputPins.FirstOrDefault();
-        var inPin = SelectedNewRouteTarget.InputPins.LastOrDefault() ?? SelectedNewRouteTarget.InputPins.FirstOrDefault();
+        var outPin = SelectedNewRouteSource.OutputPins.FirstOrDefault(p => !p.IsConnected)
+                     ?? SelectedNewRouteSource.OutputPins.LastOrDefault()
+                     ?? SelectedNewRouteSource.OutputPins.FirstOrDefault();
+        var inPin = SelectedNewRouteTarget.InputPins.FirstOrDefault(p => !p.IsConnected)
+                    ?? SelectedNewRouteTarget.InputPins.LastOrDefault()
+                    ?? SelectedNewRouteTarget.InputPins.FirstOrDefault();
 
         if (outPin == null)
         {
@@ -327,8 +331,8 @@ public sealed partial class MainViewModel
                 };
 
                 _stateStore.Graph.AddNode(autoRepeater);
-                _stateStore.Graph.Connect(srcId, autoRepeater.Id);
-                _stateStore.Graph.Connect(autoRepeater.Id, tgtId);
+                _stateStore.Graph.Connect(srcId, outPin.PinId, autoRepeater.Id, autoRepeater.DefaultInputPin.Id);
+                _stateStore.Graph.Connect(autoRepeater.Id, autoRepeater.DefaultOutputPin.Id, tgtId, inPin.PinId);
                 _stateStore.RecalculateGraphState();
             }
             finally

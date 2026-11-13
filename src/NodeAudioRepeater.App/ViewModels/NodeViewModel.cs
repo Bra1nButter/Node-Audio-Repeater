@@ -456,11 +456,11 @@ public sealed partial class NodeViewModel : ViewModelBase
         switch (_nodeType)
         {
             case AudioNodeType.InputDevice:
-                OutputPins.Add(new NodePinViewModel(this, "out-0", "Выход", isInput: false));
+                OutputPins.Add(new NodePinViewModel(this, "out-1", "Выход 1", isInput: false));
                 break;
 
             case AudioNodeType.OutputDevice:
-                InputPins.Add(new NodePinViewModel(this, "in-0", "Вход", isInput: true));
+                InputPins.Add(new NodePinViewModel(this, "in-1", "Вход 1", isInput: true));
                 break;
 
             case AudioNodeType.Mixer:

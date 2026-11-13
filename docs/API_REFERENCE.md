@@ -32,19 +32,48 @@ public sealed class AudioRoutingStateStore
 
 ---
 
-## 2. Динамический узел-повторитель и Анти-сон (`AudioMixerNode` & `VolumeStep`)
+## 2. Динамические порты узлов (`AudioNode`, `InputDeviceNode`, `OutputDeviceNode`, `AudioMixerNode`) и Анти-сон (`VolumeStep`)
+
+Все типы узлов наследуют систему динамического масштабирования портов (`X занятых + 1 свободный`) из базового класса `AudioNode` в соответствии со своей направленностью:
 
 ```csharp
+public abstract class AudioNode
+{
+    public virtual bool SupportsDynamicInputPins { get; }  // true для Mixer и OutputDevice
+    public virtual bool SupportsDynamicOutputPins { get; } // true для Mixer и InputDevice
+
+    public IReadOnlyList<AudioPin> InputPins { get; }
+    public IReadOnlyList<AudioPin> OutputPins { get; }
+
+    public AudioPin GetOrCreateInputPin(string? requestedPinId, IReadOnlyCollection<RouteLink> activeIncomingLinks);
+    public AudioPin GetOrCreateOutputPin(string? requestedPinId, IReadOnlyCollection<RouteLink> activeOutgoingLinks);
+    public virtual void SyncDynamicPins(IEnumerable<RouteLink> incomingLinks, IEnumerable<RouteLink> outgoingLinks);
+}
+
+public sealed class InputDeviceNode : AudioNode
+{
+    public override bool SupportsDynamicInputPins => false;
+    public override bool SupportsDynamicOutputPins => true;
+    public AudioPin DefaultOutputPin { get; } // Возвращает свободный выходной пин (X + 1)
+}
+
+public sealed class OutputDeviceNode : AudioNode
+{
+    public override bool SupportsDynamicInputPins => true;
+    public override bool SupportsDynamicOutputPins => false;
+    public AudioPin DefaultInputPin { get; } // Возвращает свободный входной пин (X + 1)
+}
+
 public sealed class AudioMixerNode : AudioNode
 {
+    public override bool SupportsDynamicInputPins => true;
+    public override bool SupportsDynamicOutputPins => true;
     public QualityMode QualityMode { get; set; }
     public AudioFormat? BusFormat { get; set; }
     public bool EnableSafetyLimiter { get; set; }
     public bool EnableKeepAlive { get; set; } // Генерация 18 Гц (-72 dBFS) против засыпания колонок
-
-    public AudioPin GetOrCreateInputPin(string? requestedPinId, IReadOnlyCollection<RouteLink> activeIncomingLinks);
-    public AudioPin GetOrCreateOutputPin(string? requestedPinId, IReadOnlyCollection<RouteLink> activeOutgoingLinks);
-    public void SyncDynamicPins(IEnumerable<RouteLink> incomingLinks, IEnumerable<RouteLink> outgoingLinks);
+    public AudioPin DefaultInputPin { get; }
+    public AudioPin DefaultOutputPin { get; }
 }
 
 public sealed class VolumeStep : IGraphExecutionStep
@@ -57,10 +86,15 @@ public sealed class VolumeStep : IGraphExecutionStep
 }
 ```
 
+В `AudioRoutingGraphModel`:
+```csharp
+public void SyncAllDynamicPins();
+```
+
 В `GraphExecutionPlan`:
 ```csharp
 public bool TrySetVolume(string entityId, float volume);
-public bool TrySetMute(string entityId, bool muted);
+public bool TrySetMute(string entityId, float muted);
 public bool TrySetKeepAlive(string nodeId, bool enabled);
 ```
 
@@ -82,7 +116,7 @@ public sealed partial class NodeViewModel : ViewModelBase
     public RelayCommand ToggleKeepAliveCommand { get; }
 
     public float PeakLevel { get; set; }
-    public float PeakHoldLevel { get; }
+    public float PeakHoldLevel { get; set; }
     public bool IsClipping { get; }
     public double PeakDecibels { get; }
     public double PeakHoldDecibels { get; }

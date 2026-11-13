@@ -203,6 +203,15 @@ public static class PresetMappingExtensions
             node.IsMuted = nodeDto.IsMuted;
 
             graph.AddNode(node);
+
+            if (nodeDto.Ports != null)
+            {
+                foreach (var p in nodeDto.Ports)
+                {
+                    var dir = p.Direction == PortDirectionDto.Input ? PortDirection.Input : PortDirection.Output;
+                    node.RegisterPresetPort(p.Id, p.Name, dir, p.Channels);
+                }
+            }
         }
 
         foreach (var linkDto in preset.Links)
@@ -237,6 +246,7 @@ public static class PresetMappingExtensions
                 parameters);
         }
 
+        graph.SyncAllDynamicPins();
         return graph;
     }
 

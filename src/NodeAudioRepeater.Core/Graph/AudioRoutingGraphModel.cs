@@ -6,7 +6,7 @@ namespace NodeAudioRepeater.Core.Graph;
 
 /// <summary>
 /// Thread-safe directed acyclic graph (DAG) model representing audio nodes and routing links.
-/// Dynamically maintains (X occupied + 1 free) input/output pins on all AudioMixerNodes.
+/// Dynamically maintains (X occupied + 1 free) input/output pins across all node types according to their role.
 /// </summary>
 public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
 {
@@ -45,10 +45,7 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
             if (_nodes.ContainsKey(node.Id))
                 throw new InvalidOperationException($"Node with ID '{node.Id}' already exists in the graph.");
 
-            if (node is AudioMixerNode mixer)
-            {
-                mixer.SyncDynamicPins([], []);
-            }
+            node.SyncDynamicPins([], []);
 
             _nodes[node.Id] = node;
             NodeAdded?.Invoke(this, new NodeEventArgs(node));
@@ -83,10 +80,9 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
             foreach (string affectedId in affectedNodeIds)
             {
                 if (!string.Equals(affectedId, nodeId, StringComparison.OrdinalIgnoreCase) &&
-                    _nodes.TryGetValue(affectedId, out var affectedNode) &&
-                    affectedNode is AudioMixerNode affectedMixer)
+                    _nodes.TryGetValue(affectedId, out var affectedNode))
                 {
-                    SyncMixerPinsUnderLock(affectedMixer);
+                    SyncNodePinsUnderLock(affectedNode);
                 }
             }
 
@@ -106,29 +102,11 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
             if (!_nodes.TryGetValue(targetNodeId, out var targetNode))
                 throw new NodeNotFoundException(targetNodeId, $"Target node '{targetNodeId}' was not found.");
 
-            AudioPin sourcePin;
-            if (sourceNode is AudioMixerNode srcMixer)
-            {
-                var outLinks = GetOutgoingLinksUnderLock(srcMixer.Id);
-                sourcePin = srcMixer.GetOrCreateOutputPin(null, outLinks);
-            }
-            else
-            {
-                sourcePin = sourceNode.OutputPins.FirstOrDefault()
-                    ?? throw new PinNotFoundException(sourceNodeId, $"Node '{sourceNodeId}' has no output pins.");
-            }
+            var outLinks = GetOutgoingLinksUnderLock(sourceNode.Id);
+            AudioPin sourcePin = sourceNode.GetOrCreateOutputPin(null, outLinks);
 
-            AudioPin targetPin;
-            if (targetNode is AudioMixerNode tgtMixer)
-            {
-                var inLinks = GetIncomingLinksUnderLock(tgtMixer.Id);
-                targetPin = tgtMixer.GetOrCreateInputPin(null, inLinks);
-            }
-            else
-            {
-                targetPin = targetNode.InputPins.FirstOrDefault()
-                    ?? throw new PinNotFoundException(targetNodeId, $"Node '{targetNodeId}' has no input pins.");
-            }
+            var inLinks = GetIncomingLinksUnderLock(targetNode.Id);
+            AudioPin targetPin = targetNode.GetOrCreateInputPin(null, inLinks);
 
             return Connect(sourceNodeId, sourcePin.Id, targetNodeId, targetPin.Id, parameters);
         }
@@ -164,29 +142,11 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
                     $"Connecting '{sourceNodeId}' to '{targetNodeId}' creates a directed cycle.");
             }
 
-            AudioPin sourcePin;
-            if (sourceNode is AudioMixerNode srcMixer)
-            {
-                var outLinks = GetOutgoingLinksUnderLock(srcMixer.Id);
-                sourcePin = srcMixer.GetOrCreateOutputPin(sourcePortId, outLinks);
-            }
-            else
-            {
-                sourcePin = sourceNode.FindPin(sourcePortId, PortDirection.Output)
-                    ?? throw new PinNotFoundException(sourceNodeId, $"Output pin '{sourcePortId}' not found on node '{sourceNodeId}'.");
-            }
+            var outLinks = GetOutgoingLinksUnderLock(sourceNode.Id);
+            AudioPin sourcePin = sourceNode.GetOrCreateOutputPin(sourcePortId, outLinks);
 
-            AudioPin targetPin;
-            if (targetNode is AudioMixerNode tgtMixer)
-            {
-                var inLinks = GetIncomingLinksUnderLock(tgtMixer.Id);
-                targetPin = tgtMixer.GetOrCreateInputPin(targetPortId, inLinks);
-            }
-            else
-            {
-                targetPin = targetNode.FindPin(targetPortId, PortDirection.Input)
-                    ?? throw new PinNotFoundException(targetNodeId, $"Input pin '{targetPortId}' not found on node '{targetNodeId}'.");
-            }
+            var inLinks = GetIncomingLinksUnderLock(targetNode.Id);
+            AudioPin targetPin = targetNode.GetOrCreateInputPin(targetPortId, inLinks);
 
             if (!targetPin.AllowMultipleConnections)
             {
@@ -217,10 +177,8 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
 
             _links[linkId] = link;
 
-            if (sourceNode is AudioMixerNode sMix)
-                SyncMixerPinsUnderLock(sMix);
-            if (targetNode is AudioMixerNode tMix)
-                SyncMixerPinsUnderLock(tMix);
+            SyncNodePinsUnderLock(sourceNode);
+            SyncNodePinsUnderLock(targetNode);
 
             LinkAdded?.Invoke(this, new LinkEventArgs(link));
             GraphChanged?.Invoke(this, new GraphChangedEventArgs(GraphChangeType.LinkAdded, link));
@@ -239,10 +197,10 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
 
             _links.Remove(linkId);
 
-            if (_nodes.TryGetValue(link.SourceNodeId, out var srcNode) && srcNode is AudioMixerNode sMix)
-                SyncMixerPinsUnderLock(sMix);
-            if (_nodes.TryGetValue(link.TargetNodeId, out var tgtNode) && tgtNode is AudioMixerNode tMix)
-                SyncMixerPinsUnderLock(tMix);
+            if (_nodes.TryGetValue(link.SourceNodeId, out var srcNode))
+                SyncNodePinsUnderLock(srcNode);
+            if (_nodes.TryGetValue(link.TargetNodeId, out var tgtNode))
+                SyncNodePinsUnderLock(tgtNode);
 
             LinkRemoved?.Invoke(this, new LinkEventArgs(link));
             GraphChanged?.Invoke(this, new GraphChangedEventArgs(GraphChangeType.LinkRemoved, link));
@@ -269,25 +227,27 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
                 GraphChanged?.Invoke(this, new GraphChangedEventArgs(GraphChangeType.LinkRemoved, link));
             }
 
-            if (_nodes.TryGetValue(sourceNodeId, out var srcNode) && srcNode is AudioMixerNode sMix)
-                SyncMixerPinsUnderLock(sMix);
-            if (_nodes.TryGetValue(targetNodeId, out var tgtNode) && tgtNode is AudioMixerNode tMix)
-                SyncMixerPinsUnderLock(tMix);
+            if (_nodes.TryGetValue(sourceNodeId, out var srcNode))
+                SyncNodePinsUnderLock(srcNode);
+            if (_nodes.TryGetValue(targetNodeId, out var tgtNode))
+                SyncNodePinsUnderLock(tgtNode);
 
             return true;
         }
     }
 
-    public void SyncAllDynamicMixerPins()
+    public void SyncAllDynamicPins()
     {
         lock (_lock)
         {
-            foreach (var mixer in _nodes.Values.OfType<AudioMixerNode>())
+            foreach (var node in _nodes.Values)
             {
-                SyncMixerPinsUnderLock(mixer);
+                SyncNodePinsUnderLock(node);
             }
         }
     }
+
+    public void SyncAllDynamicMixerPins() => SyncAllDynamicPins();
 
     public void RefreshConversionMetadata()
     {
@@ -306,11 +266,11 @@ public sealed partial class AudioRoutingGraphModel : IAudioRoutingGraph
         }
     }
 
-    private void SyncMixerPinsUnderLock(AudioMixerNode mixer)
+    private void SyncNodePinsUnderLock(AudioNode node)
     {
-        var inLinks = GetIncomingLinksUnderLock(mixer.Id);
-        var outLinks = GetOutgoingLinksUnderLock(mixer.Id);
-        mixer.SyncDynamicPins(inLinks, outLinks);
+        var inLinks = GetIncomingLinksUnderLock(node.Id);
+        var outLinks = GetOutgoingLinksUnderLock(node.Id);
+        node.SyncDynamicPins(inLinks, outLinks);
     }
 
     private List<RouteLink> GetIncomingLinksUnderLock(string targetNodeId) =>

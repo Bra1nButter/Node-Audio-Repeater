@@ -257,7 +257,7 @@ public sealed class AudioRoutingStateStore
             mixer.BusFormat = resolved;
         }
 
-        _graph.SyncAllDynamicMixerPins();
+        _graph.SyncAllDynamicPins();
         _graph.RefreshConversionMetadata();
     }
 

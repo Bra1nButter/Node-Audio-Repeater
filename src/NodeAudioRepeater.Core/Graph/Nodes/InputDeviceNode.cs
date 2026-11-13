@@ -1,13 +1,20 @@
 using System;
+using System.Linq;
 using NodeAudioRepeater.Core.Models;
 
 namespace NodeAudioRepeater.Core.Graph;
 
+/// <summary>
+/// Hardware or virtual audio input (Capture) node with dynamic output pin allocation (X occupied + 1 free).
+/// </summary>
 public sealed class InputDeviceNode : AudioNode
 {
     private AudioFormat _deviceFormat;
 
     public override AudioNodeType NodeType => AudioNodeType.InputDevice;
+    public override bool SupportsDynamicInputPins => false;
+    public override bool SupportsDynamicOutputPins => true;
+    protected override AudioFormat? PinFormat => _deviceFormat;
 
     public string DeviceId { get; set; }
     public string AdapterName { get; set; }
@@ -18,17 +25,13 @@ public sealed class InputDeviceNode : AudioNode
         set
         {
             _deviceFormat = value ?? throw new ArgumentNullException(nameof(value));
-            if (DefaultOutputPin != null)
-            {
-                DefaultOutputPin.Format = _deviceFormat;
-                DefaultOutputPin.Channels = _deviceFormat.Channels;
-            }
+            UpdatePinsFormat(_deviceFormat);
         }
     }
 
     public AudioStreamConfig StreamConfig { get; set; }
 
-    public AudioPin DefaultOutputPin { get; }
+    public AudioPin DefaultOutputPin => OutputPinList.LastOrDefault() ?? EnsureFreeOutputPin([]);
 
     public InputDeviceNode(
         string id,
@@ -44,6 +47,6 @@ public sealed class InputDeviceNode : AudioNode
         _deviceFormat = deviceFormat ?? throw new ArgumentNullException(nameof(deviceFormat));
         StreamConfig = streamConfig ?? throw new ArgumentNullException(nameof(streamConfig));
 
-        DefaultOutputPin = AddOutputPin("out-0", "Выход", _deviceFormat.Channels, _deviceFormat, allowMultiple: true);
+        SyncDynamicPins([], []);
     }
 }

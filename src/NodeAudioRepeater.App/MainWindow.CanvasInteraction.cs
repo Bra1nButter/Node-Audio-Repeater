@@ -41,12 +41,12 @@ public partial class MainWindow
 
     private void OnPinSocketLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is Ellipse pinEllipse && pinEllipse.DataContext is NodePinViewModel pin)
+        if (sender is Ellipse pinEllipse && pinEllipse.DataContext is NodePinViewModel)
         {
             var cardRoot = FindAncestorByName(pinEllipse, "NodeCardRoot");
             if (cardRoot != null)
             {
-                MeasureSinglePinOffset(pinEllipse, cardRoot, pin);
+                UpdateAllPinOffsetsForCard(cardRoot);
             }
         }
     }
