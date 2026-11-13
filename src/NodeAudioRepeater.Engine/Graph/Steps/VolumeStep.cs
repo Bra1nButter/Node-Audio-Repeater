@@ -5,8 +5,8 @@ using NodeAudioRepeater.Core.Dsp;
 namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
-/// Applies anti-click volume gain smoothing [0.0, 2.0], soft-knee peak limiting,
-/// and optional sub-audible Keep-Alive pilot tone injection (18 Hz @ -72 dBFS) after peak metering.
+/// Applies anti-click volume gain smoothing ([0.0, 2.0] for devices, [0.0, 4.0] / 400% for repeaters),
+/// soft-knee peak limiting, and optional sub-audible Keep-Alive pilot tone injection (18 Hz @ -46 dBFS) after peak metering.
 /// </summary>
 public sealed class VolumeStep : IGraphExecutionStep
 {
@@ -16,10 +16,11 @@ public sealed class VolumeStep : IGraphExecutionStep
     public const double KeepAliveFrequencyHz = 18.0;
 
     /// <summary>
-    /// -72.04 dBFS amplitude (~8 LSB in 16-bit PCM, ~2097 LSB in 24-bit PCM):
-    /// Inaudible to the ear and below the -48 dB VU meter floor, yet sufficient to keep DACs and speakers awake.
+    /// -46.02 dBFS amplitude (0.005f, ~164 LSB in 16-bit PCM, ~41,943 LSB in 24-bit PCM):
+    /// 20x stronger (+26 dB louder) than -72 dBFS so hardware standby detectors on active speakers,
+    /// soundbars, Bluetooth receivers, and optical DACs reliably stay awake, while remaining sub-audible at 18 Hz.
     /// </summary>
-    public const float KeepAliveAmplitude = 0.00025f;
+    public const float KeepAliveAmplitude = 0.005f;
 
     private readonly IVolumeController _volumeController;
     private readonly IPeakLimiter? _peakLimiter;
@@ -78,7 +79,7 @@ public sealed class VolumeStep : IGraphExecutionStep
         }
 
         if (float.IsNaN(blockPeak)) blockPeak = 0f;
-        else if (blockPeak > 1.5f) blockPeak = 1.5f;
+        else if (blockPeak > 4.0f) blockPeak = 4.0f;
 
         int sampleRate = Math.Max(8000, _volumeController.SampleRate);
         float decayCoeff = MathF.Exp(-frames / (sampleRate * 0.12f));
@@ -100,7 +101,7 @@ public sealed class VolumeStep : IGraphExecutionStep
             Volatile.Write(ref _maxPeakSinceLastPoll, candidate);
         }
 
-        // 2. Inject phase-continuous 18 Hz (-72 dBFS) Keep-Alive pilot tone when active and unmuted
+        // 2. Inject phase-continuous 18 Hz (-46 dBFS) Keep-Alive pilot tone when active and unmuted
         if (_enableKeepAlive && !_volumeController.IsMuted)
         {
             double phaseStep = (2.0 * Math.PI * KeepAliveFrequencyHz) / sampleRate;

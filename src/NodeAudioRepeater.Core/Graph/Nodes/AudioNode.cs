@@ -8,6 +8,7 @@ namespace NodeAudioRepeater.Core.Graph;
 /// <summary>
 /// Base audio graph node supporting dynamic pin management (X occupied + 1 free)
 /// in accordance with the node's directional capabilities (InputDevice, Mixer, OutputDevice).
+/// Repeater/Mixer nodes support up to 400% (4.0f) volume amplification; device nodes support up to 200% (2.0f).
 /// </summary>
 public abstract class AudioNode
 {
@@ -23,6 +24,7 @@ public abstract class AudioNode
 
     public virtual bool SupportsDynamicInputPins => NodeType is AudioNodeType.Mixer or AudioNodeType.OutputDevice;
     public virtual bool SupportsDynamicOutputPins => NodeType is AudioNodeType.Mixer or AudioNodeType.InputDevice;
+    public virtual float MaxVolume => NodeType == AudioNodeType.Mixer ? 4.0f : 2.0f;
     protected virtual AudioFormat? PinFormat => null;
 
     public double PositionX { get; set; }
@@ -36,8 +38,9 @@ public abstract class AudioNode
         get => _volume;
         set
         {
-            if (float.IsNaN(value) || value < 0.0f || value > 2.0f)
-                throw new ArgumentOutOfRangeException(nameof(value), value, "Node volume fader must be within [0.0, 2.0] (+6.02 dB max).");
+            float max = MaxVolume;
+            if (float.IsNaN(value) || value < 0.0f || value > max)
+                throw new ArgumentOutOfRangeException(nameof(value), value, $"Node volume fader must be within [0.0, {max:0.0}].");
             _volume = value;
         }
     }

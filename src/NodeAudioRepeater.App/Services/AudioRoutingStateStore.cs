@@ -138,7 +138,7 @@ public sealed class AudioRoutingStateStore
         var node = _graph.GetNode(nodeId);
         if (node == null) return RoutingMutationKind.MetadataOrLayoutChanged;
 
-        float clampedVol = Math.Clamp(volume, 0.0f, 2.0f);
+        float clampedVol = Math.Clamp(volume, 0.0f, node.MaxVolume);
         bool gainOrMuteChanged = Math.Abs(node.Volume - clampedVol) > 1e-5f || node.IsMuted != isMuted;
 
         node.Name = name;

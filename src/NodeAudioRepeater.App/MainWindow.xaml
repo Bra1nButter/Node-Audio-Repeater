@@ -377,7 +377,7 @@
                                                                   FontSize="10" VerticalAlignment="Center"
                                                                   Margin="0,0,5,2"/>
                                                         <CheckBox Content="KEEP"
-                                                                  ToolTip="Поддерживать активным (Анти-сон): посылает неслышимый сигнал 18 Гц (-72 dBFS), чтобы колонки не засыпали"
+                                                                  ToolTip="Поддерживать активным (Анти-сон): посылает инфразвуковой сигнал 18 Гц (-46 dBFS), чтобы колонки не засыпали"
                                                                   IsChecked="{Binding EnableKeepAlive, Mode=TwoWay}"
                                                                   Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"
                                                                   FontSize="10" VerticalAlignment="Center"
@@ -638,7 +638,7 @@
                                                               DisplayMemberPath="Name"/>
                                                 </Grid>
 
-                                                <!-- Volume Fader -->
+                                                <!-- Volume Fader (0..200% for Devices, 0..400% for Repeaters) -->
                                                 <Grid Margin="0,0,0,6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto"/>
@@ -646,7 +646,7 @@
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="0" Text="Громк.:" VerticalAlignment="Center" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,6,0"/>
-                                                    <Slider Grid.Column="1" Minimum="0" Maximum="2" SmallChange="0.05" LargeChange="0.1"
+                                                    <Slider Grid.Column="1" Minimum="0" Maximum="{Binding MaxVolume}" SmallChange="0.05" LargeChange="0.1"
                                                             Value="{Binding Volume, Mode=TwoWay}"/>
                                                     <TextBlock Grid.Column="2"
                                                                Text="{Binding VolumePercentText}"
@@ -1129,7 +1129,7 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
-                                                <Slider Width="68" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}"/>
+                                                <Slider Width="68" Minimum="0" Maximum="{Binding MaxVolume}" Value="{Binding Volume, Mode=TwoWay}"/>
                                                 <TextBlock Text="{Binding VolumePercentText}" FontFamily="Consolas, Cascadia Mono" Width="38" TextAlignment="Right" Margin="4,0,0,0" FontSize="11" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </DataTemplate>
@@ -1140,7 +1140,7 @@
                                         <DataTemplate DataType="{x:Type vm:NodeViewModel}">
                                             <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0">
                                                 <CheckBox IsChecked="{Binding EnableKeepAlive, Mode=TwoWay}"
-                                                          ToolTip="Поддерживать активным (18 Гц, -72 dBFS)"
+                                                          ToolTip="Поддерживать активным (18 Гц, -46 dBFS)"
                                                           Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="—" Foreground="#717182" HorizontalAlignment="Center"
                                                            Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>

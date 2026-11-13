@@ -8,13 +8,15 @@ namespace NodeAudioRepeater.Core.Dsp;
 /// <summary>
 /// High-performance zero-allocation volume fader with frame-by-frame linear interpolation
 /// and a 5ms raised-cosine mute/unmute transition envelope.
+/// Supports configurable maximum gain (2.0f / 200% for devices, 4.0f / 400% for repeaters).
 /// </summary>
 public sealed class VolumeSmoother : IVolumeController
 {
     private const float MinDecibels = -96.0f;
-    private const float MaxGainLinear = 2.0f; // +6.0206 dB
+    private const float DefaultMaxGainLinear = 2.0f; // +6.0206 dB
     private const float MinGainLinear = 0.0f;
 
+    private float _maxGainLinear = DefaultMaxGainLinear;
     private float _currentGain = 1.0f;
     private float _targetGain = 1.0f;
     private bool _isMuted;
@@ -22,11 +24,28 @@ public sealed class VolumeSmoother : IVolumeController
     private int _sampleRate = 48000;
     private float _muteDurationMs = 5.0f;
 
-    public VolumeSmoother(float initialGain = 1.0f, bool muted = false, int sampleRate = 48000, float muteDurationMs = 5.0f)
+    public VolumeSmoother(
+        float initialGain = 1.0f,
+        bool muted = false,
+        int sampleRate = 48000,
+        float muteDurationMs = 5.0f,
+        float maxGain = DefaultMaxGainLinear)
     {
+        _maxGainLinear = maxGain > 0.0f ? maxGain : DefaultMaxGainLinear;
         _sampleRate = sampleRate > 0 ? sampleRate : 48000;
         _muteDurationMs = muteDurationMs > 0.0f ? muteDurationMs : 5.0f;
         Reset(initialGain, muted);
+    }
+
+    public float MaxGain
+    {
+        get => _maxGainLinear;
+        set
+        {
+            _maxGainLinear = value > 0.0f ? value : DefaultMaxGainLinear;
+            if (_targetGain > _maxGainLinear) _targetGain = _maxGainLinear;
+            if (_currentGain > _maxGainLinear) _currentGain = _maxGainLinear;
+        }
     }
 
     public float Gain
@@ -35,7 +54,7 @@ public sealed class VolumeSmoother : IVolumeController
         set
         {
             float safe = float.IsNaN(value) ? 0.0f : value;
-            _targetGain = Math.Clamp(safe, MinGainLinear, MaxGainLinear);
+            _targetGain = Math.Clamp(safe, MinGainLinear, _maxGainLinear);
         }
     }
 
@@ -47,7 +66,7 @@ public sealed class VolumeSmoother : IVolumeController
             if (float.IsNaN(value) || value <= MinDecibels)
                 _targetGain = 0.0f;
             else
-                _targetGain = Math.Clamp(MathF.Pow(10.0f, value / 20.0f), MinGainLinear, MaxGainLinear);
+                _targetGain = Math.Clamp(MathF.Pow(10.0f, value / 20.0f), MinGainLinear, _maxGainLinear);
         }
     }
 
@@ -76,7 +95,7 @@ public sealed class VolumeSmoother : IVolumeController
     public void Reset(float initialGain = 1.0f, bool muted = false)
     {
         float safe = float.IsNaN(initialGain) ? 0.0f : initialGain;
-        _targetGain = Math.Clamp(safe, MinGainLinear, MaxGainLinear);
+        _targetGain = Math.Clamp(safe, MinGainLinear, _maxGainLinear);
         _currentGain = _targetGain;
         _isMuted = muted;
         _mutePhase = muted ? MathF.PI : 0.0f;

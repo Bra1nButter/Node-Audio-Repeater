@@ -82,8 +82,9 @@ public sealed class PresetValidator : IPresetValidator
             if (node.BufferSize < 16 || node.BufferSize > 8192)
                 result.AddError($"{path}.bufferSize", $"Buffer size {node.BufferSize} out of range [16, 8192].", node.Id);
 
-            if (node.Volume < 0.0f || node.Volume > 2.0f)
-                result.AddError($"{path}.volume", $"Node volume {node.Volume} out of range [0.0, 2.0].", node.Id);
+            float maxNodeVolume = (node.Type is NodeTypeDto.Mixer or NodeTypeDto.Processing) ? 4.0f : 2.0f;
+            if (node.Volume < 0.0f || node.Volume > maxNodeVolume)
+                result.AddError($"{path}.volume", $"Node volume {node.Volume} out of range [0.0, {maxNodeVolume:0.0}].", node.Id);
 
             if (node.Format == null)
             {

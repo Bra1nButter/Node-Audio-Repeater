@@ -11,12 +11,13 @@ namespace NodeAudioRepeater.Engine.Graph;
 /// Orchestrates capture devices, execution plan processing, and render devices.
 /// Split across partial files:
 /// - AudioGraphEngine.cs (Core lifecycle & graph management)
-/// - AudioGraphEngine.Streaming.cs (Real-time callbacks, multi-channel PLC & WASAPI client sync)
+/// - AudioGraphEngine.Streaming.cs (Real-time callbacks, multi-output deficit pumping, PLC & WASAPI client sync)
 /// - AudioGraphEngine.Diagnostics.cs (Per-node errors, XRun counters & isolated node restart)
 /// </summary>
 public sealed partial class AudioGraphEngine : IDisposable
 {
     private readonly object _lock = new();
+    private readonly object _audioExecutionLock = new();
     private readonly PlanReclamationCoordinator _coordinator;
     private readonly RcuPlanCompiler _compiler;
     private readonly Func<AudioDeviceInfo, AudioStreamConfig, IAudioStreamClient>? _clientFactory;
@@ -139,14 +140,17 @@ public sealed partial class AudioGraphEngine : IDisposable
 
     public void ProcessAudioBlock(int frameCount, float deltaSeconds = 0.001f)
     {
-        var plan = _coordinator.ActivePlan;
-        int maxQuantum = plan?.MaxFramesPerBuffer ?? Math.Max(_bufferFrameSize * 4, 4096);
-        int remaining = frameCount;
-        while (remaining > 0)
+        lock (_audioExecutionLock)
         {
-            int chunk = Math.Min(remaining, maxQuantum);
-            _coordinator.ExecuteAudioBlock(chunk, deltaSeconds);
-            remaining -= chunk;
+            var plan = _coordinator.ActivePlan;
+            int maxQuantum = plan?.MaxFramesPerBuffer ?? Math.Max(_bufferFrameSize * 4, 4096);
+            int remaining = frameCount;
+            while (remaining > 0)
+            {
+                int chunk = Math.Min(remaining, maxQuantum);
+                _coordinator.ExecuteAudioBlock(chunk, deltaSeconds);
+                remaining -= chunk;
+            }
         }
     }
 

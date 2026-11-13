@@ -178,11 +178,26 @@ public partial class MainWindow
 
             if (_draggedPin == null)
             {
-                _draggedPin = pin;
-                _viewModel.PendingConnectionSource = pin;
-                UpdatePendingCableGeometry(new Point(pin.X, pin.Y), e.GetPosition(GraphCanvas));
-                PendingCablePath.Visibility = Visibility.Visible;
-                _viewModel.StatusMessage = $"Выбран пин '{pin.OwnerNode.Name} : {pin.Name}'. Нажмите на ответный пин для соединения.";
+                if (pin.IsConnected)
+                {
+                    // Clicking an already-connected pin detaches the cable from this node
+                    // and makes it hang from the opposite node's pin so the user can re-route it.
+                    var anchorPin = _viewModel.DetachPinConnection(pin);
+                    if (anchorPin != null)
+                    {
+                        _draggedPin = anchorPin;
+                        UpdatePendingCableGeometry(new Point(anchorPin.X, anchorPin.Y), e.GetPosition(GraphCanvas));
+                        PendingCablePath.Visibility = Visibility.Visible;
+                    }
+                }
+                else
+                {
+                    _draggedPin = pin;
+                    _viewModel.PendingConnectionSource = pin;
+                    UpdatePendingCableGeometry(new Point(pin.X, pin.Y), e.GetPosition(GraphCanvas));
+                    PendingCablePath.Visibility = Visibility.Visible;
+                    _viewModel.StatusMessage = $"Выбран пин '{pin.OwnerNode.Name} : {pin.Name}'. Нажмите на ответный пин или создайте узел через ПКМ.";
+                }
             }
             else
             {
@@ -203,6 +218,22 @@ public partial class MainWindow
                 PendingCablePath.Visibility = Visibility.Collapsed;
             }
             e.Handled = true;
+        }
+    }
+
+    private void SyncPendingCableVisualState()
+    {
+        if (_viewModel.PendingConnectionSource == null)
+        {
+            _draggedPin = null;
+            if (PendingCablePath != null)
+            {
+                PendingCablePath.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            _draggedPin = _viewModel.PendingConnectionSource;
         }
     }
 
@@ -343,7 +374,7 @@ public partial class MainWindow
         }
     }
 
-    private void OnCanvasMouseUp(object sender, MouseButtonEventArgs e)
+    private void OnCanvasMouseUp(object sender, MouseEventArgs e)
     {
         if (_draggedNode != null)
         {

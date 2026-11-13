@@ -98,6 +98,7 @@ public sealed partial class MainViewModel
 
         _stateStore.AddNode(domainNode);
         UpdateDefaultRouteSelections();
+        TryAutoConnectPendingCableToNewNode(id);
     }
 
     public void AddRepeaterNode()
@@ -118,6 +119,7 @@ public sealed partial class MainViewModel
 
         _stateStore.AddNode(domainNode);
         UpdateDefaultRouteSelections();
+        TryAutoConnectPendingCableToNewNode(id);
     }
 
     public void AddOutputNode()
@@ -145,6 +147,77 @@ public sealed partial class MainViewModel
 
         _stateStore.AddNode(domainNode);
         UpdateDefaultRouteSelections();
+        TryAutoConnectPendingCableToNewNode(id);
+    }
+
+    private void TryAutoConnectPendingCableToNewNode(string newNodeId)
+    {
+        var pendingPin = _pendingConnectionSource;
+        if (pendingPin == null) return;
+
+        var newNodeVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, newNodeId, StringComparison.OrdinalIgnoreCase));
+        if (newNodeVm == null) return;
+
+        NodePinViewModel? targetPinOnNewNode = pendingPin.IsInput
+            ? (newNodeVm.OutputPins.FirstOrDefault(p => !p.IsConnected) ?? newNodeVm.OutputPins.FirstOrDefault())
+            : (newNodeVm.InputPins.FirstOrDefault(p => !p.IsConnected) ?? newNodeVm.InputPins.FirstOrDefault());
+
+        if (targetPinOnNewNode == null) return;
+
+        string pendingOwnerName = pendingPin.OwnerNode.Name;
+        if (ConnectPins(pendingPin, targetPinOnNewNode))
+        {
+            PendingConnectionSource = null;
+            StatusMessage = $"Создан узел '{newNodeVm.Name}' и автоматически подключен к '{pendingOwnerName}'.";
+        }
+    }
+
+    /// <summary>
+    /// Detaches an existing cable from <paramref name="clickedPin"/> and returns the opposite node's pin
+    /// so the user can immediately re-attach the dangling cable to another node (or a newly created node).
+    /// </summary>
+    public NodePinViewModel? DetachPinConnection(NodePinViewModel clickedPin)
+    {
+        if (clickedPin == null) return null;
+
+        var conn = Connections.FirstOrDefault(c =>
+            ReferenceEquals(c.SourcePin, clickedPin) ||
+            ReferenceEquals(c.TargetPin, clickedPin) ||
+            (string.Equals(c.SourcePin.OwnerNode.Id, clickedPin.OwnerNode.Id, StringComparison.OrdinalIgnoreCase) &&
+             string.Equals(c.SourcePin.PinId, clickedPin.PinId, StringComparison.OrdinalIgnoreCase)) ||
+            (string.Equals(c.TargetPin.OwnerNode.Id, clickedPin.OwnerNode.Id, StringComparison.OrdinalIgnoreCase) &&
+             string.Equals(c.TargetPin.PinId, clickedPin.PinId, StringComparison.OrdinalIgnoreCase)));
+
+        if (conn == null) return null;
+
+        bool clickedIsTarget = ReferenceEquals(conn.TargetPin, clickedPin) ||
+                               (clickedPin.IsInput && string.Equals(conn.TargetPin.OwnerNode.Id, clickedPin.OwnerNode.Id, StringComparison.OrdinalIgnoreCase));
+
+        string anchorNodeId = clickedIsTarget ? conn.SourcePin.OwnerNode.Id : conn.TargetPin.OwnerNode.Id;
+        string anchorPinId = clickedIsTarget ? conn.SourcePin.PinId : conn.TargetPin.PinId;
+        bool anchorIsInput = !clickedIsTarget;
+
+        if (!_stateStore.Disconnect(conn.Id))
+            return null;
+
+        var anchorNodeVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, anchorNodeId, StringComparison.OrdinalIgnoreCase));
+        if (anchorNodeVm == null) return null;
+
+        NodePinViewModel? anchorPinVm = anchorIsInput
+            ? (anchorNodeVm.InputPins.FirstOrDefault(p => string.Equals(p.PinId, anchorPinId, StringComparison.OrdinalIgnoreCase) && !p.IsConnected)
+               ?? anchorNodeVm.InputPins.FirstOrDefault(p => !p.IsConnected)
+               ?? anchorNodeVm.InputPins.LastOrDefault())
+            : (anchorNodeVm.OutputPins.FirstOrDefault(p => string.Equals(p.PinId, anchorPinId, StringComparison.OrdinalIgnoreCase) && !p.IsConnected)
+               ?? anchorNodeVm.OutputPins.FirstOrDefault(p => !p.IsConnected)
+               ?? anchorNodeVm.OutputPins.LastOrDefault());
+
+        if (anchorPinVm != null)
+        {
+            PendingConnectionSource = anchorPinVm;
+            StatusMessage = $"Кабель отвязан от '{clickedPin.OwnerNode.Name}'. Выберите другой пин или создайте узел через ПКМ.";
+        }
+
+        return anchorPinVm;
     }
 
     public NodeViewModel DuplicateNode(NodeViewModel source)

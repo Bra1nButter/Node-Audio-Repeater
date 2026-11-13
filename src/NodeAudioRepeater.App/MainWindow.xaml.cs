@@ -139,6 +139,10 @@ public partial class MainWindow : Window
         {
             SyncTransformsFromViewModel();
         }
+        else if (e.PropertyName == nameof(MainViewModel.PendingConnectionSource))
+        {
+            SyncPendingCableVisualState();
+        }
         else if (_viewModel.IsInBackgroundTrayMode &&
                  e.PropertyName is nameof(MainViewModel.Underruns) or nameof(MainViewModel.Overruns) or nameof(MainViewModel.IsRunning))
         {

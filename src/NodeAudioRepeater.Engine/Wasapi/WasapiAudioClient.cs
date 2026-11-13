@@ -111,11 +111,18 @@ public sealed class WasapiAudioClient : IDisposable
         _client = _mmDevice.CreateAudioClient();
         bool initialized = false;
 
+        var nativeMixFormat = _client.MixFormat;
+        var preferredSharedFormat = (nativeMixFormat != null &&
+                                     nativeMixFormat.SampleRate == waveFormat.SampleRate &&
+                                     nativeMixFormat.Channels == waveFormat.Channels)
+            ? nativeMixFormat
+            : waveFormat;
+
         if (_client.SupportsAudioClient3)
         {
             try
             {
-                AudioClientPeriodInfo periodInfo = _client.GetSharedModeEnginePeriod(waveFormat);
+                AudioClientPeriodInfo periodInfo = _client.GetSharedModeEnginePeriod(preferredSharedFormat);
                 uint periodFrames = periodInfo.MinPeriodInFrames;
 
                 if (config.BufferFrameSize > 0)
@@ -136,10 +143,10 @@ public sealed class WasapiAudioClient : IDisposable
                 _client.InitializeSharedAudioStream(
                     AudioClientStreamFlags.EventCallback,
                     periodFrames,
-                    waveFormat,
+                    preferredSharedFormat,
                     Guid.Empty);
 
-                _negotiatedWaveFormat = waveFormat;
+                _negotiatedWaveFormat = preferredSharedFormat;
                 initialized = true;
             }
             catch (COMException)
@@ -155,15 +162,19 @@ public sealed class WasapiAudioClient : IDisposable
             try
             {
                 long defaultPeriodHns = _client.DefaultDevicePeriod;
+                var flags = ReferenceEquals(preferredSharedFormat, nativeMixFormat)
+                    ? AudioClientStreamFlags.EventCallback
+                    : (AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality);
+
                 _client.Initialize(
                     AudioClientShareMode.Shared,
-                    AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality,
+                    flags,
                     defaultPeriodHns,
                     0,
-                    waveFormat,
+                    preferredSharedFormat,
                     Guid.Empty);
 
-                _negotiatedWaveFormat = waveFormat;
+                _negotiatedWaveFormat = preferredSharedFormat;
                 initialized = true;
             }
             catch (COMException)

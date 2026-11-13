@@ -56,35 +56,37 @@ public sealed partial class AudioGraphEngine
 
         var ringBuffer = plan.GetRenderBuffer(nodeId);
         int safeChannels = Math.Max(1, channelCount);
-
-        if (string.Equals(nodeId, currentMaster, StringComparison.OrdinalIgnoreCase))
-        {
-            int maxQuantum = Math.Min(_bufferFrameSize > 0 ? _bufferFrameSize : 128, plan.MaxFramesPerBuffer);
-            if (maxQuantum <= 0) maxQuantum = 128;
-
-            int neededFloats = frameCount * safeChannels;
-            int safetyIterations = 0;
-            int maxIterations = Math.Max(16, (frameCount / maxQuantum) + 4);
-
-            if (ringBuffer != null)
-            {
-                while (ringBuffer.Count < neededFloats && safetyIterations < maxIterations)
-                {
-                    int deficitFrames = (neededFloats - ringBuffer.Count + safeChannels - 1) / safeChannels;
-                    int stepFrames = Math.Clamp(deficitFrames, 1, plan.MaxFramesPerBuffer);
-                    _coordinator.ExecuteAudioBlock(stepFrames);
-                    safetyIterations++;
-                    if (stepFrames >= deficitFrames) break;
-                }
-            }
-            else
-            {
-                ProcessAudioBlock(frameCount);
-            }
-        }
+        int neededFloats = frameCount * safeChannels;
 
         if (ringBuffer != null)
         {
+            // Demand-driven synchronized pumping:
+            // If ANY active render node needs frames not yet in its ring buffer (e.g. when multiple outputs
+            // are connected to one repeater/input with slightly different callback phases or buffer sizes),
+            // pump the graph under _audioExecutionLock until its deficit is satisfied.
+            // Because one ExecuteAudioBlock pushes frames into ALL active render ring buffers simultaneously,
+            // sibling outputs will find their buffers already populated when their callbacks wake up.
+            if (ringBuffer.Count < neededFloats)
+            {
+                lock (_audioExecutionLock)
+                {
+                    int maxQuantum = Math.Min(_bufferFrameSize > 0 ? _bufferFrameSize : 128, plan.MaxFramesPerBuffer);
+                    if (maxQuantum <= 0) maxQuantum = 128;
+
+                    int safetyIterations = 0;
+                    int maxIterations = Math.Max(16, (frameCount / maxQuantum) + 4);
+
+                    while (ringBuffer.Count < neededFloats && safetyIterations < maxIterations)
+                    {
+                        int deficitFrames = (neededFloats - ringBuffer.Count + safeChannels - 1) / safeChannels;
+                        int stepFrames = Math.Clamp(deficitFrames, 1, plan.MaxFramesPerBuffer);
+                        _coordinator.ExecuteAudioBlock(stepFrames);
+                        safetyIterations++;
+                        if (stepFrames >= deficitFrames) break;
+                    }
+                }
+            }
+
             int read = ringBuffer.Read(buffer);
             var lastSamples = GetOrCreateRenderPlcState(nodeId, safeChannels);
 
@@ -122,6 +124,10 @@ public sealed partial class AudioGraphEngine
         }
         else
         {
+            if (string.Equals(nodeId, currentMaster, StringComparison.OrdinalIgnoreCase))
+            {
+                ProcessAudioBlock(frameCount);
+            }
             buffer.Clear();
         }
     }

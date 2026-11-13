@@ -16,6 +16,7 @@ public enum NodeAlertState
 
 /// <summary>
 /// ViewModel projecting a single AudioNode from the Central State Store onto the Canvas and Table views.
+/// Supports dynamic X+1 pins on all node types and up to 400% (4.0) volume amplification on Repeater/Mixer nodes.
 /// </summary>
 public sealed partial class NodeViewModel : ViewModelBase
 {
@@ -91,6 +92,7 @@ public sealed partial class NodeViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsInputDevice));
                 OnPropertyChanged(nameof(IsOutputDevice));
                 OnPropertyChanged(nameof(IsMixerNode));
+                OnPropertyChanged(nameof(MaxVolume));
                 OnPropertyChanged(nameof(NodeTypeDisplayText));
                 SyncRoleDevicesFromSpecificLists();
             }
@@ -101,6 +103,7 @@ public sealed partial class NodeViewModel : ViewModelBase
     public bool IsInputDevice => _nodeType == AudioNodeType.InputDevice;
     public bool IsOutputDevice => _nodeType == AudioNodeType.OutputDevice;
     public bool IsMixerNode => _nodeType == AudioNodeType.Mixer;
+    public double MaxVolume => IsMixerNode ? 4.0 : 2.0;
 
     public string NodeTypeDisplayText => _nodeType switch
     {
@@ -152,8 +155,9 @@ public sealed partial class NodeViewModel : ViewModelBase
         get => _volume;
         set
         {
-            float safeValue = float.IsNaN(value) ? 0.0f : (float.IsPositiveInfinity(value) ? 2.0f : (float.IsNegativeInfinity(value) ? 0.0f : value));
-            float clamped = Math.Clamp(safeValue, 0.0f, 2.0f);
+            float maxVol = (float)MaxVolume;
+            float safeValue = float.IsNaN(value) ? 0.0f : (float.IsPositiveInfinity(value) ? maxVol : (float.IsNegativeInfinity(value) ? 0.0f : value));
+            float clamped = Math.Clamp(safeValue, 0.0f, maxVol);
             if (SetProperty(ref _volume, clamped))
             {
                 OnPropertyChanged(nameof(VolumePercentText));
@@ -295,7 +299,7 @@ public sealed partial class NodeViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Repeater-only setting: continuously sends a sub-audible 18 Hz (-72 dBFS) tone
+    /// Repeater-only setting: continuously sends a sub-audible 18 Hz (-46 dBFS) tone
     /// to prevent connected speakers from entering standby/sleep mode.
     /// </summary>
     public bool EnableKeepAlive

@@ -109,7 +109,7 @@ public sealed partial class RcuPlanCompiler
             };
             steps.Add(captureStep);
 
-            var volController = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, inFormat.SampleRate, previousPlan);
+            var volController = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, inFormat.SampleRate, previousPlan, node.MaxVolume);
             volumeControllers[node.Id] = volController;
             var volStep = new VolumeStep(node.Name, volController, null, captureSlot, inFormat.Channels);
             nodeVolumeSteps[node.Id] = volStep;
@@ -143,6 +143,7 @@ public sealed partial class RcuPlanCompiler
                 {
                     int resampleOutSlot = currentSlot++;
                     ISincResampler resampler;
+                    bool isFreshResampler;
                     if (previousPlan != null && previousPlan.TryGetResampler(link.Id, out var existingResampler) &&
                         existingResampler is SincResampler sinc &&
                         sinc.SourceSampleRate == sourceFormat.SampleRate &&
@@ -150,6 +151,7 @@ public sealed partial class RcuPlanCompiler
                         sinc.Channels == currentChannels)
                     {
                         resampler = sinc;
+                        isFreshResampler = false;
                     }
                     else
                     {
@@ -157,10 +159,11 @@ public sealed partial class RcuPlanCompiler
                             sourceFormat.SampleRate,
                             nodeSampleRate,
                             currentChannels));
+                        isFreshResampler = true;
+                        ownedDisposables.Add(resampler);
                     }
 
                     resamplers[link.Id] = resampler;
-                    ownedDisposables.Add(resampler);
 
                     steps.Add(new ResampleStep(
                         link.Id,
@@ -170,7 +173,8 @@ public sealed partial class RcuPlanCompiler
                         resampleOutSlot,
                         currentChannels,
                         nodeSampleRate,
-                        masterSampleRate));
+                        masterSampleRate,
+                        isFreshResampler));
                     processedSlot = resampleOutSlot;
                 }
 
@@ -196,7 +200,7 @@ public sealed partial class RcuPlanCompiler
                     processedSlot = isolatedSlot;
                 }
 
-                var linkVolume = ResolveVolumeController(link.Id, link.Volume, link.IsMuted, nodeSampleRate, previousPlan);
+                var linkVolume = ResolveVolumeController(link.Id, link.Volume, link.IsMuted, nodeSampleRate, previousPlan, 2.0f);
                 volumeControllers[link.Id] = linkVolume;
                 steps.Add(new VolumeStep(link.Id, linkVolume, null, processedSlot, nodeChannels));
 
@@ -209,7 +213,7 @@ public sealed partial class RcuPlanCompiler
                 steps.Add(new ClearSlotStep(node.Name, targetMixSlot, nodeChannels, nodeSampleRate, masterSampleRate));
             }
 
-            var nodeVolume = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, nodeSampleRate, previousPlan);
+            var nodeVolume = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, nodeSampleRate, previousPlan, node.MaxVolume);
             volumeControllers[node.Id] = nodeVolume;
 
             IPeakLimiter? limiter = null;
@@ -221,6 +225,11 @@ public sealed partial class RcuPlanCompiler
                     limiter = new SoftKneePeakLimiter(0.89f, isStereoLinked: true);
                 }
                 enableKeepAlive = mixer.EnableKeepAlive;
+            }
+            else if (node is OutputDeviceNode && incomingLinks.Count > 1)
+            {
+                // Prevent hard digital clipping when summing multiple inputs directly into an OutputDeviceNode
+                limiter = new SoftKneePeakLimiter(0.95f, isStereoLinked: true);
             }
 
             var nodeVolStep = new VolumeStep(node.Name, nodeVolume, limiter, targetMixSlot, nodeChannels, enableKeepAlive);
@@ -238,7 +247,10 @@ public sealed partial class RcuPlanCompiler
                     : new LockFreeSpscRingBuffer<float>(requiredRenCapacity, nodeChannels);
 
                 renderBuffers[outDevice.Id] = renderRingBuffer;
-                steps.Add(new RenderStep(outDevice.Name, renderRingBuffer, targetMixSlot, nodeChannels));
+                steps.Add(new RenderStep(outDevice.Name, renderRingBuffer, targetMixSlot, nodeChannels)
+                {
+                    EnableXrunProtection = EnableXrunProtection
+                });
             }
         }
 

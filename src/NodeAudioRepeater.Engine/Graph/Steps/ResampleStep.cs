@@ -5,8 +5,8 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Resamples audio frames from source sample rate to destination sample rate via ISincResampler.
-/// Consumes exact input slot frame counts and maintains sample-and-hold continuity across fractional
-/// block boundaries to eliminate zero-padding clicks and static distortion.
+/// Pre-warms freshly created resamplers so the staging buffer always has sufficient lookahead taps
+/// across multi-rate branches, eliminating fractional boundary short-reads.
 /// </summary>
 public sealed class ResampleStep : IGraphExecutionStep
 {
@@ -30,7 +30,8 @@ public sealed class ResampleStep : IGraphExecutionStep
         int outputSlot,
         int channels,
         int targetSampleRate = 48000,
-        int masterSampleRate = 48000)
+        int masterSampleRate = 48000,
+        bool isFreshResampler = true)
     {
         StepName = $"Resample:{linkName}";
         _resampler = resampler ?? throw new ArgumentNullException(nameof(resampler));
@@ -41,6 +42,16 @@ public sealed class ResampleStep : IGraphExecutionStep
         _targetSampleRate = targetSampleRate > 0 ? targetSampleRate : resampler.TargetSampleRate;
         _masterSampleRate = masterSampleRate > 0 ? masterSampleRate : _targetSampleRate;
         _lastOutputSample = new float[_channels];
+
+        if (isFreshResampler)
+        {
+            // Prime staging buffer with 18 frames of zero lookahead so (int)pos + TapsPerPhase <= _stagingCount
+            // holds for every output sample from the very first audio block.
+            Span<float> warmupIn = stackalloc float[18 * _channels];
+            Span<float> warmupOut = stackalloc float[_channels];
+            warmupIn.Clear();
+            _resampler.ProcessInterleaved(warmupIn, warmupOut, out _, out _);
+        }
     }
 
     public void Execute(GraphExecutionContext context)

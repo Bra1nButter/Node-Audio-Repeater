@@ -75,14 +75,16 @@ public sealed partial class RcuPlanCompiler
         float targetGain,
         bool isMuted,
         int sampleRate,
-        GraphExecutionPlan? previousPlan)
+        GraphExecutionPlan? previousPlan,
+        float maxGain = 2.0f)
     {
         if (previousPlan != null && previousPlan.TryGetVolumeController(entityId, out var prevController) && prevController != null)
         {
             var controller = new VolumeSmoother(
                 initialGain: prevController.CurrentGain,
                 muted: isMuted,
-                sampleRate: sampleRate);
+                sampleRate: sampleRate,
+                maxGain: maxGain);
             controller.Gain = targetGain;
             return controller;
         }
@@ -90,7 +92,8 @@ public sealed partial class RcuPlanCompiler
         var freshController = new VolumeSmoother(
             initialGain: 0.0f,
             muted: isMuted,
-            sampleRate: sampleRate);
+            sampleRate: sampleRate,
+            maxGain: maxGain);
         freshController.Gain = targetGain;
         return freshController;
     }

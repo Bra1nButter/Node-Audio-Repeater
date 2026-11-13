@@ -254,9 +254,10 @@ public sealed class StringDslService
                     break;
                 case "vol":
                 case "volume":
+                    bool hasPercent = val.EndsWith('%');
                     val = val.TrimEnd('%');
                     if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out float v))
-                        volume = v > 2.0f ? v / 100.0f : v;
+                        volume = (hasPercent || v > 4.0f) ? v / 100.0f : v;
                     break;
                 case "mute":
                     bool.TryParse(val, out mute);
@@ -307,7 +308,7 @@ public sealed class StringDslService
 
         node.PositionX = posX;
         node.PositionY = posY;
-        node.Volume = Math.Clamp(volume, 0.0f, 2.0f);
+        node.Volume = Math.Clamp(volume, 0.0f, node.MaxVolume);
         node.IsMuted = mute;
 
         graph.AddNode(node);

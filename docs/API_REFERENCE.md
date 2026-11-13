@@ -32,15 +32,14 @@ public sealed class AudioRoutingStateStore
 
 ---
 
-## 2. Динамические порты узлов (`AudioNode`, `InputDeviceNode`, `OutputDeviceNode`, `AudioMixerNode`) и Анти-сон (`VolumeStep`)
-
-Все типы узлов наследуют систему динамического масштабирования портов (`X занятых + 1 свободный`) из базового класса `AudioNode` в соответствии со своей направленностью:
+## 2. Динамические порты узлов (`AudioNode`), Усиление до 400% и Анти-сон (`VolumeStep`)
 
 ```csharp
 public abstract class AudioNode
 {
     public virtual bool SupportsDynamicInputPins { get; }  // true для Mixer и OutputDevice
     public virtual bool SupportsDynamicOutputPins { get; } // true для Mixer и InputDevice
+    public virtual float MaxVolume { get; }                // 4.0f (400%) для Mixer, 2.0f (200%) для устройств
 
     public IReadOnlyList<AudioPin> InputPins { get; }
     public IReadOnlyList<AudioPin> OutputPins { get; }
@@ -50,52 +49,20 @@ public abstract class AudioNode
     public virtual void SyncDynamicPins(IEnumerable<RouteLink> incomingLinks, IEnumerable<RouteLink> outgoingLinks);
 }
 
-public sealed class InputDeviceNode : AudioNode
-{
-    public override bool SupportsDynamicInputPins => false;
-    public override bool SupportsDynamicOutputPins => true;
-    public AudioPin DefaultOutputPin { get; } // Возвращает свободный выходной пин (X + 1)
-}
-
-public sealed class OutputDeviceNode : AudioNode
-{
-    public override bool SupportsDynamicInputPins => true;
-    public override bool SupportsDynamicOutputPins => false;
-    public AudioPin DefaultInputPin { get; } // Возвращает свободный входной пин (X + 1)
-}
-
-public sealed class AudioMixerNode : AudioNode
-{
-    public override bool SupportsDynamicInputPins => true;
-    public override bool SupportsDynamicOutputPins => true;
-    public QualityMode QualityMode { get; set; }
-    public AudioFormat? BusFormat { get; set; }
-    public bool EnableSafetyLimiter { get; set; }
-    public bool EnableKeepAlive { get; set; } // Генерация 18 Гц (-72 dBFS) против засыпания колонок
-    public AudioPin DefaultInputPin { get; }
-    public AudioPin DefaultOutputPin { get; }
-}
-
 public sealed class VolumeStep : IGraphExecutionStep
 {
     public const double KeepAliveFrequencyHz = 18.0;
-    public const float KeepAliveAmplitude = 0.00025f; // -72 dBFS
+    public const float KeepAliveAmplitude = 0.005f; // -46 dBFS (усиленный анти-сон сигнал)
 
     public bool EnableKeepAlive { get; set; }
     public float ConsumePeak();
 }
 ```
 
-В `AudioRoutingGraphModel`:
+В `MainViewModel`:
 ```csharp
-public void SyncAllDynamicPins();
-```
-
-В `GraphExecutionPlan`:
-```csharp
-public bool TrySetVolume(string entityId, float volume);
-public bool TrySetMute(string entityId, float muted);
-public bool TrySetKeepAlive(string nodeId, bool enabled);
+public NodePinViewModel? DetachPinConnection(NodePinViewModel clickedPin);
+public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin);
 ```
 
 ---
@@ -111,6 +78,7 @@ public sealed partial class NodeViewModel : ViewModelBase
     public const double XrunWarningDurationSeconds = 5.0;
     public const double PeakHoldDurationSeconds = 5.0;
 
+    public double MaxVolume { get; } // 4.0 (400%) для Повторителя, 2.0 (200%) для Входа/Выхода
     public bool EnableLimiter { get; set; }
     public bool EnableKeepAlive { get; set; }
     public RelayCommand ToggleKeepAliveCommand { get; }
