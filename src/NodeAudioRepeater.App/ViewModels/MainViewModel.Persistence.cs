@@ -5,11 +5,104 @@ using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Serialization;
 using NodeAudioRepeater.Core.Serialization.Devices;
+using NodeAudioRepeater.Core.Serialization.Json;
 
 namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private void InitializeUndoHistory()
+    {
+        _undoRedo.Initialize(CaptureUndoSnapshot("Начальное состояние"));
+        NotifyUndoRedoChanged();
+    }
+
+    private UndoRedoSnapshot CaptureUndoSnapshot(string description)
+    {
+        string json = ExportPresetToJson("UndoSnapshot");
+        return new UndoRedoSnapshot(json, _masterBufferFrameSize, _isAllSystemDevicesShown, description);
+    }
+
+    private void RecordUndoCheckpoint(string description, string? coalesceKey = null)
+    {
+        if (_isRestoringHistory || _suppressUndoRecording)
+            return;
+
+        var snapshot = CaptureUndoSnapshot(description);
+        _undoRedo.RecordChange(snapshot, coalesceKey, Clock());
+        NotifyUndoRedoChanged();
+    }
+
+    public bool Undo()
+    {
+        if (!_undoRedo.TryUndo(out var targetSnapshot) || targetSnapshot == null)
+            return false;
+
+        RestoreUndoSnapshot(targetSnapshot);
+        StatusMessage = $"Отменено ({UndoCount} в истории, доступно повторов: {RedoCount}).";
+        return true;
+    }
+
+    public bool Redo()
+    {
+        if (!_undoRedo.TryRedo(out var targetSnapshot) || targetSnapshot == null)
+            return false;
+
+        RestoreUndoSnapshot(targetSnapshot);
+        StatusMessage = $"Повторено ({UndoCount} в истории, доступно повторов: {RedoCount}).";
+        return true;
+    }
+
+    private void RestoreUndoSnapshot(UndoRedoSnapshot snapshot)
+    {
+        _isRestoringHistory = true;
+        bool prevSync = _isSyncing;
+        _isSyncing = true;
+        try
+        {
+            var dto = PresetSerializer.Deserialize(snapshot.PresetJson);
+            var graph = dto.ToGraphModel();
+
+            _masterBufferFrameSize = Math.Clamp(snapshot.MasterBufferFrameSize, 16, 4096);
+            OnPropertyChanged(nameof(MasterBufferFrameSize));
+            UpdateLatencyDisplay();
+
+            _isAllSystemDevicesShown = snapshot.IsAllSystemDevicesShown;
+            OnPropertyChanged(nameof(IsAllSystemDevicesShown));
+            OnPropertyChanged(nameof(PopulateSystemDevicesButtonText));
+
+            PendingConnectionSource = null;
+            _stateStore.ReplaceGraph(graph);
+        }
+        finally
+        {
+            _isSyncing = prevSync;
+        }
+
+        try
+        {
+            SyncProjectionsFromStore();
+            ExpandCanvasToFitNodes();
+            UpdateDefaultRouteSelections();
+            ApplyGraphToEngine();
+        }
+        finally
+        {
+            _isRestoringHistory = false;
+            NotifyUndoRedoChanged();
+        }
+    }
+
+    private void NotifyUndoRedoChanged()
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        OnPropertyChanged(nameof(UndoCount));
+        OnPropertyChanged(nameof(RedoCount));
+        UndoCommand.RaiseCanExecuteChanged();
+        RedoCommand.RaiseCanExecuteChanged();
+    }
+
     private void LoadAppSettings()
     {
         var s = _settingsService.Load();

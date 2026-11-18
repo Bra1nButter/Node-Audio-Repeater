@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace NodeAudioRepeater.App.ViewModels;
 
@@ -294,6 +295,11 @@ public sealed partial class MainViewModel
             finally
             {
                 _isSyncing = false;
+            }
+
+            if (!_isRestoringHistory)
+            {
+                RecordUndoCheckpoint("Перемещение узлов");
             }
         }
     }

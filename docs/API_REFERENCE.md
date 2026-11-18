@@ -1,6 +1,6 @@
 # Справочник API Node Audio Repeater
 
-## 1. Центральное хранилище состояния (`AudioRoutingStateStore`)
+## 1. Центральное хранилище состояния (`AudioRoutingStateStore`) и История (`UndoRedoService`)
 
 Единый источник правды (Single Source of Truth), синхронизирующий доменный граф с визуальными проекциями:
 
@@ -27,6 +27,15 @@ public sealed class AudioRoutingStateStore
     public RoutingMutationKind UpdateNodeFromViewModel(..., bool enableLimiter, bool enableKeepAlive = false, bool notify = true);
     public void UpdateLinkParameters(string linkId, float volume, bool isMuted);
     public void RecalculateGraphState();
+}
+
+public sealed class UndoRedoService
+{
+    public const int DefaultCapacity = 30;
+    public bool CanUndo { get; }
+    public bool CanRedo { get; }
+    public int UndoCount { get; }
+    public int RedoCount { get; }
 }
 ```
 
@@ -61,13 +70,23 @@ public sealed class VolumeStep : IGraphExecutionStep
 
 В `MainViewModel`:
 ```csharp
+public const int MaxUndoHistorySize = 30;
+public bool CanUndo { get; }
+public bool CanRedo { get; }
+public bool Undo();
+public bool Redo();
+
+public void AddInputNode(double? x, double? y);
+public void AddRepeaterNode(double? x, double? y);
+public void AddOutputNode(double? x, double? y);
+public NodeViewModel? InsertRepeaterOnConnection(ConnectionViewModel conn, double? canvasX = null, double? canvasY = null);
 public NodePinViewModel? DetachPinConnection(NodePinViewModel clickedPin);
 public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin);
 ```
 
 ---
 
-## 3. Шкала громкости, Peak Hold и Диагностика (`NodeViewModel`)
+## 3. Шкала громкости, Выделение, Качество и Диагностика (`NodeViewModel` / `ConnectionViewModel`)
 
 ```csharp
 public sealed partial class NodeViewModel : ViewModelBase
@@ -77,6 +96,11 @@ public sealed partial class NodeViewModel : ViewModelBase
     public const double MinMeterDb = -48.0;
     public const double XrunWarningDurationSeconds = 5.0;
     public const double PeakHoldDurationSeconds = 5.0;
+
+    public double VisualHeight { get; set; }
+    public bool IsManualQualityMode { get; } // true только при IsMixerNode && QualityMode == Manual
+    public bool IsAutoQualityMode { get; }
+    public bool IsReadOnlyFormatNode { get; }
 
     public double MaxVolume { get; } // 4.0 (400%) для Повторителя, 2.0 (200%) для Входа/Выхода
     public bool EnableLimiter { get; set; }
@@ -94,5 +118,11 @@ public sealed partial class NodeViewModel : ViewModelBase
     public double PeakHoldOffset { get; }
     public bool ShowPeakHoldMarker { get; }
     public string StatusBannerText { get; }
+}
+
+public sealed class ConnectionViewModel : ViewModelBase
+{
+    public bool IsSelected { get; set; }
+    public bool IsHovered { get; set; }
 }
 ```

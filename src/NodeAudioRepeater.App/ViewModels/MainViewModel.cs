@@ -17,10 +17,11 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
-/// Supports glitch-free Background Tray Mode while continuously tracking XRun and Clip diagnostics.
+/// Supports glitch-free Background Tray Mode and 30-step Undo/Redo history.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
+    public const int MaxUndoHistorySize = UndoRedoService.DefaultCapacity;
     public const double MinZoom = 0.5;
     public const double MaxZoom = 2.0;
     public const double DefaultZoom = 1.0;
@@ -35,6 +36,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public const double VerticalNodeSpacing = 330.0;
 
     private readonly AudioRoutingStateStore _stateStore = new();
+    private readonly UndoRedoService _undoRedo = new(MaxUndoHistorySize);
     private readonly DesktopAudioService _audioService;
     private readonly bool _ownsAudioService;
     private readonly StringDslService _dslService;
@@ -55,6 +57,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private string? _dslErrorMessage;
     private bool _isSyncing;
     private bool _isInteractiveDragging;
+    private bool _isRestoringHistory;
+    private bool _suppressUndoRecording;
+    private string? _pendingUndoCoalesceKey;
     private bool _hasUnappliedDslEdits;
     private bool _disposed;
     private bool _isAllSystemDevicesShown;
@@ -85,6 +90,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public Action? OnMinimizeToTrayRequested { get; set; }
 
     public AudioRoutingStateStore StateStore => _stateStore;
+    public UndoRedoService UndoRedo => _undoRedo;
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<RouteRowViewModel> RouteRows { get; } = [];
@@ -100,6 +106,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
     public static int[] AvailableChannels => [1, 2, 6, 8];
+
+    public bool CanUndo => _undoRedo.CanUndo;
+    public bool CanRedo => _undoRedo.CanRedo;
+    public int UndoCount => _undoRedo.UndoCount;
+    public int RedoCount => _undoRedo.RedoCount;
 
     public bool IsInBackgroundTrayMode
     {
@@ -295,6 +306,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 SyncProjectionsFromStore();
                 UpdateLatencyDisplay();
                 ApplyGraphToEngine();
+                if (!_isRestoringHistory)
+                {
+                    RecordUndoCheckpoint("Изменение размера буфера");
+                }
                 SaveAppSettings();
             }
         }
@@ -390,6 +405,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public RelayCommand ToggleMinimapCommand { get; }
     public RelayCommand ResetXrunCountersCommand { get; }
     public RelayCommand MinimizeToTrayCommand { get; }
+    public RelayCommand UndoCommand { get; }
+    public RelayCommand RedoCommand { get; }
 
     public MainViewModel(
         DesktopAudioService? audioService = null,
@@ -407,6 +424,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             if (!_isSyncing && !_isInteractiveDragging)
             {
                 SyncProjectionsFromStore();
+                if (!_isRestoringHistory && !_suppressUndoRecording)
+                {
+                    string? coalesceKey = kind == RoutingMutationKind.TopologyOrFormatChanged
+                        ? null
+                        : _pendingUndoCoalesceKey;
+                    RecordUndoCheckpoint("Изменение маршрутизации", coalesceKey);
+                }
+
                 if (kind == RoutingMutationKind.TopologyOrFormatChanged)
                 {
                     ApplyGraphToEngine();
@@ -421,9 +446,21 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         TogglePlaybackCommand = new RelayCommand(TogglePlayback);
         StartCommand = new RelayCommand(StartEngine);
         StopCommand = new RelayCommand(StopEngine);
-        AddInputNodeCommand = new RelayCommand(AddInputNode);
-        AddRepeaterNodeCommand = new RelayCommand(AddRepeaterNode);
-        AddOutputNodeCommand = new RelayCommand(AddOutputNode);
+        AddInputNodeCommand = new RelayCommand(param =>
+        {
+            if (param is System.Windows.Point pt) AddInputNode(pt.X, pt.Y);
+            else AddInputNode();
+        });
+        AddRepeaterNodeCommand = new RelayCommand(param =>
+        {
+            if (param is System.Windows.Point pt) AddRepeaterNode(pt.X, pt.Y);
+            else AddRepeaterNode();
+        });
+        AddOutputNodeCommand = new RelayCommand(param =>
+        {
+            if (param is System.Windows.Point pt) AddOutputNode(pt.X, pt.Y);
+            else AddOutputNode();
+        });
         DeleteSelectedCommand = new RelayCommand(DeleteSelected);
         ClearGraphCommand = new RelayCommand(ClearGraph);
         ApplyDslCommand = new RelayCommand(ApplyDslText);
@@ -470,11 +507,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             StatusMessage = "Счетчики XRun и индикаторы клиппинга сброшены.";
         });
         MinimizeToTrayCommand = new RelayCommand(() => OnMinimizeToTrayRequested?.Invoke());
+        UndoCommand = new RelayCommand(() => Undo(), () => CanUndo);
+        RedoCommand = new RelayCommand(() => Redo(), () => CanRedo);
 
         LoadAppSettings();
         SubscribeToDeviceEvents();
         RefreshDevices();
         LoadDefaultTemplate();
+        InitializeUndoHistory();
 
         _meterTimer = new DispatcherTimer(DispatcherPriority.Render)
         {

@@ -73,7 +73,9 @@ public sealed partial class MainViewModel
         StatusMessage = "Загружен стартовый шаблон маршрутизации: Вход -> Повторитель (AutoBest) -> Выход.";
     }
 
-    public void AddInputNode()
+    public void AddInputNode() => AddInputNode(null, null);
+
+    public void AddInputNode(double? x, double? y)
     {
         int count = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.InputDevice) + 1;
         string id = $"in-{count}";
@@ -84,6 +86,9 @@ public sealed partial class MainViewModel
         var fmt = dev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
         var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
 
+        double posX = x.HasValue ? Math.Max(0, x.Value) : InputColumnX;
+        double posY = y.HasValue ? Math.Max(0, y.Value) : 50 + ((count - 1) * VerticalNodeSpacing);
+
         var domainNode = new InputDeviceNode(
             id,
             dev?.Name ?? $"Вход {count}",
@@ -92,37 +97,74 @@ public sealed partial class MainViewModel
             fmt,
             cfg)
         {
-            PositionX = InputColumnX,
-            PositionY = 50 + ((count - 1) * VerticalNodeSpacing)
+            PositionX = posX,
+            PositionY = posY
         };
 
-        _stateStore.AddNode(domainNode);
+        bool hasPending = _pendingConnectionSource != null;
+        _suppressUndoRecording = hasPending;
+        try
+        {
+            _stateStore.AddNode(domainNode);
+        }
+        finally
+        {
+            _suppressUndoRecording = false;
+        }
+
+        ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
-        TryAutoConnectPendingCableToNewNode(id);
+
+        if (!TryAutoConnectPendingCableToNewNode(id) && hasPending)
+        {
+            RecordUndoCheckpoint("Добавление аудиовхода");
+        }
     }
 
-    public void AddRepeaterNode()
+    public void AddRepeaterNode() => AddRepeaterNode(null, null);
+
+    public void AddRepeaterNode(double? x, double? y)
     {
         int count = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.Mixer) + 1;
         string id = $"repeater-{count}";
         while (_stateStore.Graph.GetNode(id) != null)
             id = $"repeater-{++count}";
 
+        double posX = x.HasValue ? Math.Max(0, x.Value) : MixerColumnX;
+        double posY = y.HasValue ? Math.Max(0, y.Value) : 50 + ((count - 1) * VerticalNodeSpacing);
+
         var domainNode = new AudioMixerNode(id, $"Повторитель {count}", 2, AudioFormat.StandardStereo48k)
         {
-            PositionX = MixerColumnX,
-            PositionY = 50 + ((count - 1) * VerticalNodeSpacing),
+            PositionX = posX,
+            PositionY = posY,
             QualityMode = QualityMode.AutoBestSource,
             EnableSafetyLimiter = true,
             EnableKeepAlive = false
         };
 
-        _stateStore.AddNode(domainNode);
+        bool hasPending = _pendingConnectionSource != null;
+        _suppressUndoRecording = hasPending;
+        try
+        {
+            _stateStore.AddNode(domainNode);
+        }
+        finally
+        {
+            _suppressUndoRecording = false;
+        }
+
+        ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
-        TryAutoConnectPendingCableToNewNode(id);
+
+        if (!TryAutoConnectPendingCableToNewNode(id) && hasPending)
+        {
+            RecordUndoCheckpoint("Добавление повторителя");
+        }
     }
 
-    public void AddOutputNode()
+    public void AddOutputNode() => AddOutputNode(null, null);
+
+    public void AddOutputNode(double? x, double? y)
     {
         int count = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.OutputDevice) + 1;
         string id = $"out-{count}";
@@ -133,6 +175,9 @@ public sealed partial class MainViewModel
         var fmt = dev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
         var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
 
+        double posX = x.HasValue ? Math.Max(0, x.Value) : OutputColumnX;
+        double posY = y.HasValue ? Math.Max(0, y.Value) : 50 + ((count - 1) * VerticalNodeSpacing);
+
         var domainNode = new OutputDeviceNode(
             id,
             dev?.Name ?? $"Выход {count}",
@@ -141,35 +186,129 @@ public sealed partial class MainViewModel
             fmt,
             cfg)
         {
-            PositionX = OutputColumnX,
-            PositionY = 50 + ((count - 1) * VerticalNodeSpacing)
+            PositionX = posX,
+            PositionY = posY
         };
 
-        _stateStore.AddNode(domainNode);
+        bool hasPending = _pendingConnectionSource != null;
+        _suppressUndoRecording = hasPending;
+        try
+        {
+            _stateStore.AddNode(domainNode);
+        }
+        finally
+        {
+            _suppressUndoRecording = false;
+        }
+
+        ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
-        TryAutoConnectPendingCableToNewNode(id);
+
+        if (!TryAutoConnectPendingCableToNewNode(id) && hasPending)
+        {
+            RecordUndoCheckpoint("Добавление аудиовыхода");
+        }
     }
 
-    private void TryAutoConnectPendingCableToNewNode(string newNodeId)
+    private bool TryAutoConnectPendingCableToNewNode(string newNodeId)
     {
         var pendingPin = _pendingConnectionSource;
-        if (pendingPin == null) return;
+        if (pendingPin == null) return false;
 
         var newNodeVm = Nodes.FirstOrDefault(n => string.Equals(n.Id, newNodeId, StringComparison.OrdinalIgnoreCase));
-        if (newNodeVm == null) return;
+        if (newNodeVm == null) return false;
 
         NodePinViewModel? targetPinOnNewNode = pendingPin.IsInput
             ? (newNodeVm.OutputPins.FirstOrDefault(p => !p.IsConnected) ?? newNodeVm.OutputPins.FirstOrDefault())
             : (newNodeVm.InputPins.FirstOrDefault(p => !p.IsConnected) ?? newNodeVm.InputPins.FirstOrDefault());
 
-        if (targetPinOnNewNode == null) return;
+        if (targetPinOnNewNode == null) return false;
 
         string pendingOwnerName = pendingPin.OwnerNode.Name;
         if (ConnectPins(pendingPin, targetPinOnNewNode))
         {
             PendingConnectionSource = null;
             StatusMessage = $"Создан узел '{newNodeVm.Name}' и автоматически подключен к '{pendingOwnerName}'.";
+            return true;
         }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Inserts a new Repeater (AudioMixerNode) inline into an existing cable connection,
+    /// preserving original source/target pins, route volume, and mute state.
+    /// </summary>
+    public NodeViewModel? InsertRepeaterOnConnection(ConnectionViewModel conn, double? canvasX = null, double? canvasY = null)
+    {
+        ArgumentNullException.ThrowIfNull(conn);
+
+        var link = _stateStore.Graph.GetLink(conn.Id);
+        if (link == null) return null;
+
+        var srcNode = _stateStore.Graph.GetNode(link.SourceNodeId);
+        var tgtNode = _stateStore.Graph.GetNode(link.TargetNodeId);
+        if (srcNode == null || tgtNode == null) return null;
+
+        string srcId = link.SourceNodeId;
+        string srcPortId = link.SourcePortId;
+        string tgtId = link.TargetNodeId;
+        string tgtPortId = link.TargetPortId;
+        float origVolume = link.Volume;
+        bool origMuted = link.IsMuted;
+
+        int repIndex = _stateStore.Graph.Nodes.Count(n => n.NodeType == AudioNodeType.Mixer) + 1;
+        string repId = $"repeater-{repIndex}";
+        while (_stateStore.Graph.GetNode(repId) != null)
+        {
+            repId = $"repeater-{++repIndex}";
+        }
+
+        double repX = canvasX.HasValue
+            ? Math.Max(0, canvasX.Value - (NodeViewModel.NodeCardWidth * 0.5))
+            : Math.Max(0, (srcNode.PositionX + tgtNode.PositionX) * 0.5);
+
+        double repY = canvasY.HasValue
+            ? Math.Max(0, canvasY.Value - 110.0)
+            : Math.Max(0, (srcNode.PositionY + tgtNode.PositionY) * 0.5);
+
+        bool prevSync = _isSyncing;
+        _isSyncing = true;
+        try
+        {
+            _stateStore.Graph.Disconnect(link.Id);
+
+            var repeater = new AudioMixerNode(repId, $"Повторитель {repIndex}", 2, AudioFormat.StandardStereo48k)
+            {
+                PositionX = repX,
+                PositionY = repY,
+                QualityMode = QualityMode.AutoBestSource,
+                EnableSafetyLimiter = true,
+                EnableKeepAlive = false,
+                Volume = 1.0f
+            };
+
+            _stateStore.Graph.AddNode(repeater);
+            _stateStore.Graph.Connect(srcId, srcPortId, repeater.Id, repeater.DefaultInputPin.Id, new RouteParameters(Volume: 1.0f, IsMuted: false));
+            _stateStore.Graph.Connect(repeater.Id, repeater.DefaultOutputPin.Id, tgtId, tgtPortId, new RouteParameters(Volume: origVolume, IsMuted: origMuted));
+            _stateStore.RecalculateGraphState();
+        }
+        finally
+        {
+            _isSyncing = prevSync;
+        }
+
+        SyncProjectionsFromStore();
+        ExpandCanvasToFitNodes();
+        UpdateDefaultRouteSelections();
+        ApplyGraphToEngine();
+        if (!_isRestoringHistory)
+        {
+            RecordUndoCheckpoint("Вставка повторителя на кабель");
+        }
+
+        StatusMessage = $"Вставлен узел-повторитель '{$"Повторитель {repIndex}"}' в маршрут '{srcNode.Name}' -> '{tgtNode.Name}'.";
+        return Nodes.FirstOrDefault(n => string.Equals(n.Id, repId, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -253,6 +392,7 @@ public sealed partial class MainViewModel
         copyDomain.IsMuted = source.IsMuted;
 
         _stateStore.AddNode(copyDomain);
+        ExpandCanvasToFitNodes();
         StatusMessage = $"Создана копия узла '{source.Name}'.";
         return Nodes.First(n => string.Equals(n.Id, newId, StringComparison.OrdinalIgnoreCase));
     }
@@ -415,6 +555,10 @@ public sealed partial class MainViewModel
 
             SyncProjectionsFromStore();
             ApplyGraphToEngine();
+            if (!_isRestoringHistory)
+            {
+                RecordUndoCheckpoint("Соединение через авто-повторитель");
+            }
             StatusMessage = $"Автоматически создан узел-повторитель для связи '{outPin.OwnerNode.Name}' -> '{inPin.OwnerNode.Name}'.";
             return true;
         }
@@ -437,6 +581,8 @@ public sealed partial class MainViewModel
     {
         var selectedLinks = Connections.Where(c => c.IsSelected).Select(c => c.Id).ToList();
         var selectedNodeIds = Nodes.Where(n => n.IsSelected).Select(n => n.Id).ToList();
+        if (selectedLinks.Count == 0 && selectedNodeIds.Count == 0)
+            return;
 
         bool prevSync = _isSyncing;
         _isSyncing = true;
@@ -460,6 +606,11 @@ public sealed partial class MainViewModel
         SyncProjectionsFromStore();
         UpdateDefaultRouteSelections();
         ApplyGraphToEngine();
+        if (!_isRestoringHistory)
+        {
+            RecordUndoCheckpoint("Удаление выделенных элементов");
+        }
+        StatusMessage = $"Удалено узлов: {selectedNodeIds.Count}, связей: {selectedLinks.Count}.";
     }
 
     public void ClearGraph()
@@ -571,7 +722,18 @@ public sealed partial class MainViewModel
                     connVm = new ConnectionViewModel(link.Id, srcPin, tgtPin);
                     connVm.SyncFromDomain(link.Volume, link.IsMuted, srcPin, tgtPin);
                     ConnectionViewModel capturedConn = connVm;
-                    connVm.OnChanged = () => _stateStore.UpdateLinkParameters(capturedConn.Id, capturedConn.Volume, capturedConn.IsMuted);
+                    connVm.OnChanged = () =>
+                    {
+                        _pendingUndoCoalesceKey = $"link:{capturedConn.Id}";
+                        try
+                        {
+                            _stateStore.UpdateLinkParameters(capturedConn.Id, capturedConn.Volume, capturedConn.IsMuted);
+                        }
+                        finally
+                        {
+                            _pendingUndoCoalesceKey = null;
+                        }
+                    };
                     Connections.Add(connVm);
                 }
                 else
@@ -599,7 +761,18 @@ public sealed partial class MainViewModel
                 {
                     row = new RouteRowViewModel(link.Id, srcVm.Id, srcVm.Name, tgtVm.Id, tgtVm.Name);
                     RouteRowViewModel capturedRow = row;
-                    row.OnChanged = () => _stateStore.UpdateLinkParameters(capturedRow.ConnectionId, capturedRow.Volume, capturedRow.IsMuted);
+                    row.OnChanged = () =>
+                    {
+                        _pendingUndoCoalesceKey = $"link:{capturedRow.ConnectionId}";
+                        try
+                        {
+                            _stateStore.UpdateLinkParameters(capturedRow.ConnectionId, capturedRow.Volume, capturedRow.IsMuted);
+                        }
+                        finally
+                        {
+                            _pendingUndoCoalesceKey = null;
+                        }
+                    };
                     row.OnDeleteRequested = r => _stateStore.Disconnect(r.ConnectionId);
                     row.SyncFromDomain(
                         srcVm.Name,
@@ -657,7 +830,15 @@ public sealed partial class MainViewModel
             return;
         }
 
-        PushNodeViewModelToStore(node, notify: true);
+        _pendingUndoCoalesceKey = $"node:{node.Id}";
+        try
+        {
+            PushNodeViewModelToStore(node, notify: true);
+        }
+        finally
+        {
+            _pendingUndoCoalesceKey = null;
+        }
     }
 
     public AudioRoutingGraphModel BuildCoreGraphModel()

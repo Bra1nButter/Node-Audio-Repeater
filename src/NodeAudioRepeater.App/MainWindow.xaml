@@ -13,6 +13,7 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Auto"
+        PreviewKeyDown="OnWindowPreviewKeyDown"
         Background="{StaticResource BgDarkBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
 
@@ -75,8 +76,18 @@
                                  Click="OnSelectStringTableView"/>
                 </StackPanel>
 
-                <!-- Cluster 5: Node Adding & Populate System I/O Actions -->
+                <!-- Cluster 5: Node Adding, Undo/Redo & Populate System I/O Actions -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4">
+                    <Button x:Name="UndoButton"
+                            Content="↩ Отменить"
+                            ToolTip="Отменить последнее действие (Ctrl+Z)"
+                            Command="{Binding UndoCommand}"
+                            Margin="0,0,4,0"/>
+                    <Button x:Name="RedoButton"
+                            Content="↪ Повторить"
+                            ToolTip="Повторить отменённое действие (Ctrl+Y)"
+                            Command="{Binding RedoCommand}"
+                            Margin="0,0,8,0"/>
                     <Button Content="+ Вход" Command="{Binding AddInputNodeCommand}" Margin="0,0,4,0"/>
                     <Button Content="+ Повторитель" Command="{Binding AddRepeaterNodeCommand}" Margin="0,0,4,0"/>
                     <Button Content="+ Выход" Command="{Binding AddOutputNodeCommand}" Margin="0,0,6,0"/>
@@ -136,6 +147,7 @@
                         Width="{Binding CanvasWidth}"
                         Height="{Binding CanvasHeight}"
                         HorizontalAlignment="Left" VerticalAlignment="Top"
+                        ContextMenuOpening="OnGraphCanvasContextMenuOpening"
                         MouseDown="OnCanvasMouseDown"
                         MouseMove="OnCanvasMouseMove"
                         MouseUp="OnCanvasMouseUp">
@@ -150,12 +162,15 @@
                         </TransformGroup>
                     </Canvas.RenderTransform>
 
-                    <!-- Right-Click ContextMenu for GraphCanvas -->
+                    <!-- Right-Click ContextMenu for GraphCanvas (creates nodes at cursor position) -->
                     <Canvas.ContextMenu>
                         <ContextMenu>
-                            <MenuItem Header="➕ Добавить аудиовход (Capture)" Command="{Binding AddInputNodeCommand}"/>
-                            <MenuItem Header="🎛 Добавить узел-повторитель (Mixer)" Command="{Binding AddRepeaterNodeCommand}"/>
-                            <MenuItem Header="🔊 Добавить аудиовыход (Render)" Command="{Binding AddOutputNodeCommand}"/>
+                            <MenuItem Header="➕ Добавить аудиовход (Capture)" Click="OnContextMenuAddInputClick"/>
+                            <MenuItem Header="🎛 Добавить узел-повторитель (Mixer)" Click="OnContextMenuAddRepeaterClick"/>
+                            <MenuItem Header="🔊 Добавить аудиовыход (Render)" Click="OnContextMenuAddOutputClick"/>
+                            <Separator/>
+                            <MenuItem Header="↩ Отменить (Ctrl+Z)" Command="{Binding UndoCommand}"/>
+                            <MenuItem Header="↪ Повторить (Ctrl+Y)" Command="{Binding RedoCommand}"/>
                             <Separator/>
                             <MenuItem Header="🔌 Отобразить / скрыть входы и выходы без связей" Command="{Binding PopulateAllSystemDevicesCommand}"/>
                             <MenuItem Header="📐 Автоматическая раскладка узлов" Command="{Binding AutoLayoutCommand}"/>
@@ -188,8 +203,8 @@
                         </DrawingBrush>
                     </Canvas.Background>
 
-                    <!-- Connections (Wires): Contour-Only 9px Stroke Hitbox -->
-                    <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="10">
+                    <!-- 1. Connection Hitboxes (ZIndex=3, BELOW Nodes so pins are NEVER blocked by wire endpoints!) -->
+                    <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="3">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <Canvas/>
@@ -197,69 +212,34 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
-                                <Grid Background="{x:Null}">
-                                    <!-- 1. Contour-Only Invisible Stroke Hitbox (9px wide along the curve only, Fill is null!) -->
-                                    <Path x:Name="WireHitboxPath"
-                                          Data="{Binding BezierPathGeometry}"
-                                          Fill="{x:Null}"
-                                          Stroke="Transparent"
-                                          StrokeThickness="9"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Cursor="Hand"
-                                          MouseDown="OnConnectionMouseDown">
-                                        <Path.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="🔇 Включить / выключить Mute маршрута" Click="OnToggleConnectionMuteClick"/>
-                                                <MenuItem Header="🎚 Сбросить громкость маршрута (100%)" Click="OnResetConnectionVolumeClick"/>
-                                                <Separator/>
-                                                <MenuItem Header="🗑 Удалить соединение" Click="OnDeleteConnectionMenuClick"/>
-                                            </ContextMenu>
-                                        </Path.ContextMenu>
-                                    </Path>
-
-                                    <!-- 2. Visible Wire Path -->
-                                    <Path x:Name="VisibleWirePath"
-                                          Data="{Binding BezierPathGeometry}"
-                                          Fill="{x:Null}"
-                                          Stroke="{StaticResource AccentCyanBrush}"
-                                          StrokeThickness="3"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Opacity="0.92"
-                                          IsHitTestVisible="False"/>
-                                </Grid>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
-                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#717182"/>
-                                        <Setter TargetName="VisibleWirePath" Property="StrokeDashArray" Value="3 2"/>
-                                    </DataTrigger>
-                                    <Trigger SourceName="WireHitboxPath" Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#7DD3FC"/>
-                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.2"/>
-                                        <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
-                                    </Trigger>
-                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#FFFFFF"/>
-                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.2"/>
-                                        <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
+                                <Path x:Name="WireHitboxPath"
+                                      Data="{Binding BezierPathGeometry}"
+                                      Fill="{x:Null}"
+                                      Stroke="Transparent"
+                                      StrokeThickness="9"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Cursor="Hand"
+                                      MouseDown="OnConnectionMouseDown"
+                                      MouseEnter="OnConnectionMouseEnter"
+                                      MouseLeave="OnConnectionMouseLeave"
+                                      ContextMenuOpening="OnWireContextMenuOpening">
+                                    <Path.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="🎛 Добавить повторитель" Click="OnInsertRepeaterOnConnectionClick"/>
+                                            <Separator/>
+                                            <MenuItem Header="🔇 Включить / выключить Mute маршрута" Click="OnToggleConnectionMuteClick"/>
+                                            <MenuItem Header="🎚 Сбросить громкость маршрута (100%)" Click="OnResetConnectionVolumeClick"/>
+                                            <Separator/>
+                                            <MenuItem Header="🗑 Удалить соединение" Click="OnDeleteConnectionMenuClick"/>
+                                        </ContextMenu>
+                                    </Path.ContextMenu>
+                                </Path>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <!-- Pending Drag Cable -->
-                    <Path x:Name="PendingCablePath"
-                          Panel.ZIndex="15"
-                          Fill="{x:Null}"
-                          Stroke="{StaticResource AccentAmberBrush}"
-                          StrokeThickness="2.5"
-                          StrokeDashArray="4 2"
-                          IsHitTestVisible="False"
-                          Visibility="Collapsed"/>
-
-                    <!-- Nodes (Cards) -->
+                    <!-- 2. Nodes (Cards, ZIndex=5) -->
                     <ItemsControl ItemsSource="{Binding Nodes}" Panel.ZIndex="5">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -314,6 +294,16 @@
                                             <DropShadowEffect BlurRadius="14" ShadowDepth="4" Direction="270" Opacity="0.45" Color="#000000"/>
                                         </Border.Effect>
                                     </Border>
+
+                                    <!-- Selection Outline Overlay -->
+                                    <Border x:Name="SelectionOutlineBorder"
+                                            CornerRadius="10"
+                                            Margin="-3"
+                                            BorderBrush="#FFFFFF"
+                                            BorderThickness="2"
+                                            Background="#1400D2FF"
+                                            IsHitTestVisible="False"
+                                            Visibility="Collapsed"/>
 
                                     <!-- Main Vector Node Card -->
                                     <Border x:Name="NodeCardBorder"
@@ -549,7 +539,7 @@
                                                 </Canvas>
                                             </StackPanel>
 
-                                            <!-- 3: Pins Area -->
+                                            <!-- 3: Pins Area (Full-Row Transparent Border Hitbox so clicking socket or row detaches/connects reliably) -->
                                             <Grid Grid.Row="3" Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -559,25 +549,33 @@
                                                 <ItemsControl Grid.Column="0" ItemsSource="{Binding InputPins}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                            <StackPanel Orientation="Horizontal" Margin="0,3" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                                <Ellipse Width="12" Height="12"
-                                                                         Stroke="#FFFFFF"
-                                                                         StrokeThickness="1.2"
-                                                                         Margin="0,0,7,0"
-                                                                         Loaded="OnPinSocketLoaded">
-                                                                    <Ellipse.Style>
-                                                                        <Style TargetType="Ellipse">
-                                                                            <Setter Property="Fill" Value="#1E293B"/>
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                                                                    <Setter Property="Fill" Value="{StaticResource AccentCyanBrush}"/>
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Ellipse.Style>
-                                                                </Ellipse>
-                                                                <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
-                                                            </StackPanel>
+                                                            <Border Background="Transparent"
+                                                                    Padding="2,4"
+                                                                    Margin="0,1"
+                                                                    CornerRadius="4"
+                                                                    HorizontalAlignment="Stretch"
+                                                                    Cursor="Hand"
+                                                                    MouseDown="OnPinMouseDown">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <Ellipse Width="13" Height="13"
+                                                                             Stroke="#FFFFFF"
+                                                                             StrokeThickness="1.4"
+                                                                             Margin="0,0,7,0"
+                                                                             Loaded="OnPinSocketLoaded">
+                                                                        <Ellipse.Style>
+                                                                            <Style TargetType="Ellipse">
+                                                                                <Setter Property="Fill" Value="#1E293B"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                                        <Setter Property="Fill" Value="{StaticResource AccentCyanBrush}"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Ellipse.Style>
+                                                                    </Ellipse>
+                                                                    <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                                                                </StackPanel>
+                                                            </Border>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -585,24 +583,32 @@
                                                 <ItemsControl Grid.Column="1" ItemsSource="{Binding OutputPins}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NodePinViewModel}">
-                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,3" Cursor="Hand" MouseDown="OnPinMouseDown">
-                                                                <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                                                <Ellipse Width="12" Height="12"
-                                                                         Stroke="#FFFFFF"
-                                                                         StrokeThickness="1.2"
-                                                                         Loaded="OnPinSocketLoaded">
-                                                                    <Ellipse.Style>
-                                                                        <Style TargetType="Ellipse">
-                                                                            <Setter Property="Fill" Value="#142E24"/>
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                                                                    <Setter Property="Fill" Value="{StaticResource AccentEmeraldBrush}"/>
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </Ellipse.Style>
-                                                                </Ellipse>
-                                                            </StackPanel>
+                                                            <Border Background="Transparent"
+                                                                    Padding="2,4"
+                                                                    Margin="0,1"
+                                                                    CornerRadius="4"
+                                                                    HorizontalAlignment="Stretch"
+                                                                    Cursor="Hand"
+                                                                    MouseDown="OnPinMouseDown">
+                                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                                    <TextBlock Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                                    <Ellipse Width="13" Height="13"
+                                                                             Stroke="#FFFFFF"
+                                                                             StrokeThickness="1.4"
+                                                                             Loaded="OnPinSocketLoaded">
+                                                                        <Ellipse.Style>
+                                                                            <Style TargetType="Ellipse">
+                                                                                <Setter Property="Fill" Value="#142E24"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                                                        <Setter Property="Fill" Value="{StaticResource AccentEmeraldBrush}"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Ellipse.Style>
+                                                                    </Ellipse>
+                                                                </StackPanel>
+                                                            </Border>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
@@ -657,7 +663,7 @@
                                                                Margin="6,0,0,0" Width="42" TextAlignment="Right"/>
                                                 </Grid>
 
-                                                <!-- Quality Mode & Format Selectors (ONLY on Repeater / Mixer Nodes!) -->
+                                                <!-- Quality Mode & Format Selectors (ONLY on Repeater / Mixer Nodes; Manual selectors hidden in Auto modes) -->
                                                 <StackPanel Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                     <Grid Margin="0,0,0,6">
                                                         <Grid.ColumnDefinitions>
@@ -668,10 +674,17 @@
                                                         <ComboBox Grid.Column="1"
                                                                   Style="{StaticResource DawCompactComboBoxStyle}"
                                                                   ItemsSource="{Binding AvailableQualityModes}"
-                                                                  SelectedItem="{Binding QualityMode, Mode=TwoWay}"/>
+                                                                  SelectedItem="{Binding QualityMode, Mode=TwoWay}">
+                                                            <ComboBox.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <TextBlock Text="{Binding Converter={StaticResource QualityModeToDisplayConverter}}"/>
+                                                                </DataTemplate>
+                                                            </ComboBox.ItemTemplate>
+                                                        </ComboBox>
                                                     </Grid>
 
-                                                    <Grid Margin="0,0,0,5">
+                                                    <Grid Margin="0,0,0,5"
+                                                          Visibility="{Binding IsManualQualityMode, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="1.25*"/>
                                                             <ColumnDefinition Width="0.9*"/>
@@ -697,7 +710,7 @@
                                                     </Grid>
                                                 </StackPanel>
 
-                                                <!-- Authentic Read-Only System Format & Latency Readout -->
+                                                <!-- Authentic Read-Only System / Resolved Format & Latency Readout -->
                                                 <Border Background="#16161C" BorderBrush="#2C2C38" BorderThickness="1" CornerRadius="4" Padding="7,4" Margin="0,2,0,0">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
@@ -714,6 +727,15 @@
                                 </Grid>
 
                                 <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                        <Setter TargetName="SelectionOutlineBorder" Property="Visibility" Value="Visible"/>
+                                        <Setter TargetName="NodeShadowLayer" Property="Effect">
+                                            <Setter.Value>
+                                                <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.6" Color="#00D2FF"/>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </DataTrigger>
+
                                     <DataTrigger Binding="{Binding AlertState}" Value="{x:Static vm:NodeAlertState.Error}">
                                         <Setter TargetName="EchoWave1" Property="BorderBrush" Value="#EF4444"/>
                                         <Setter TargetName="EchoWave2" Property="BorderBrush" Value="#EF4444"/>
@@ -795,6 +817,66 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+
+                    <!-- 3. Visible Connection Wires (ZIndex=10, IsHitTestVisible=False so they draw cleanly to pin centers without blocking clicks) -->
+                    <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="10" IsHitTestVisible="False">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <Canvas/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ConnectionViewModel}">
+                                <Path x:Name="VisibleWirePath"
+                                      Data="{Binding BezierPathGeometry}"
+                                      Fill="{x:Null}"
+                                      Stroke="{StaticResource AccentCyanBrush}"
+                                      StrokeThickness="3"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Opacity="0.92"
+                                      IsHitTestVisible="False"/>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#717182"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeDashArray" Value="3 2"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsHovered}" Value="True">
+                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#7DD3FC"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.2"/>
+                                        <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                        <Setter TargetName="VisibleWirePath" Property="Stroke" Value="#FFFFFF"/>
+                                        <Setter TargetName="VisibleWirePath" Property="StrokeThickness" Value="4.2"/>
+                                        <Setter TargetName="VisibleWirePath" Property="Opacity" Value="1.0"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Pending Drag Cable -->
+                    <Path x:Name="PendingCablePath"
+                          Panel.ZIndex="15"
+                          Fill="{x:Null}"
+                          Stroke="{StaticResource AccentAmberBrush}"
+                          StrokeThickness="2.5"
+                          StrokeDashArray="4 2"
+                          IsHitTestVisible="False"
+                          Visibility="Collapsed"/>
+
+                    <!-- Rubber-band Box Selection Rectangle -->
+                    <Rectangle x:Name="SelectionBoxRectangle"
+                               Panel.ZIndex="20"
+                               Stroke="{StaticResource AccentCyanBrush}"
+                               StrokeThickness="1.5"
+                               StrokeDashArray="4 2"
+                               Fill="#2200D2FF"
+                               RadiusX="3"
+                               RadiusY="3"
+                               IsHitTestVisible="False"
+                               Visibility="Collapsed"/>
                 </Canvas>
 
                 <!-- Interactive Minimap Overlay -->
@@ -1062,10 +1144,10 @@
                                                 <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
                                                           ItemsSource="{Binding AvailableSampleRates}"
                                                           SelectedItem="{Binding SampleRate, Mode=TwoWay}"
-                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                          Visibility="{Binding IsManualQualityMode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="{Binding SampleRate}"
                                                            FontSize="11.5" FontWeight="SemiBold" Foreground="#D4D4DC" VerticalAlignment="Center" Margin="4,0"
-                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                           Visibility="{Binding IsReadOnlyFormatNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                             </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -1077,10 +1159,10 @@
                                                 <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
                                                           ItemsSource="{Binding AvailableBitDepths}"
                                                           SelectedItem="{Binding BitDepth, Mode=TwoWay}"
-                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                          Visibility="{Binding IsManualQualityMode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="{Binding BitDepth}"
                                                            FontSize="11.5" FontWeight="SemiBold" Foreground="#D4D4DC" VerticalAlignment="Center" Margin="4,0"
-                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                           Visibility="{Binding IsReadOnlyFormatNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                             </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -1092,10 +1174,10 @@
                                                 <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
                                                           ItemsSource="{Binding AvailableChannels}"
                                                           SelectedItem="{Binding Channels, Mode=TwoWay}"
-                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                          Visibility="{Binding IsManualQualityMode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                 <TextBlock Text="{Binding Channels}"
                                                            FontSize="11.5" FontWeight="SemiBold" Foreground="#D4D4DC" VerticalAlignment="Center" Margin="4,0"
-                                                           Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                           Visibility="{Binding IsReadOnlyFormatNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                             </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -1117,7 +1199,13 @@
                                                 <ComboBox Style="{StaticResource DawCompactComboBoxStyle}"
                                                           ItemsSource="{Binding AvailableQualityModes}"
                                                           SelectedItem="{Binding QualityMode, Mode=TwoWay}"
-                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                          Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Converter={StaticResource QualityModeToDisplayConverter}}"/>
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
                                                 <TextBlock Text="Системный"
                                                            FontSize="11" Foreground="#A1A1B5" VerticalAlignment="Center" Margin="4,0"
                                                            Visibility="{Binding IsDeviceNode, Converter={StaticResource BooleanToVisibilityConverter}}"/>

@@ -15,6 +15,7 @@ public sealed class ConnectionViewModel : ViewModelBase
     private float _volume = 1.0f;
     private bool _isMuted;
     private bool _isSelected;
+    private bool _isHovered;
     private bool _isUpdatingFromStore;
 
     public string Id { get; }
@@ -92,6 +93,12 @@ public sealed class ConnectionViewModel : ViewModelBase
     {
         get => _isSelected;
         set => SetProperty(ref _isSelected, value);
+    }
+
+    public bool IsHovered
+    {
+        get => _isHovered;
+        set => SetProperty(ref _isHovered, value);
     }
 
     public Geometry BezierPathGeometry

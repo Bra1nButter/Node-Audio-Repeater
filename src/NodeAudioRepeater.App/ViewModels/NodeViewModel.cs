@@ -65,6 +65,8 @@ public sealed partial class NodeViewModel : ViewModelBase
     public RelayCommand DeleteNodeCommand { get; }
     public RelayCommand RestartNodeCommand { get; }
 
+    public double VisualHeight { get; set; } = 260.0;
+
     public string Id
     {
         get => _id;
@@ -92,6 +94,9 @@ public sealed partial class NodeViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsInputDevice));
                 OnPropertyChanged(nameof(IsOutputDevice));
                 OnPropertyChanged(nameof(IsMixerNode));
+                OnPropertyChanged(nameof(IsManualQualityMode));
+                OnPropertyChanged(nameof(IsAutoQualityMode));
+                OnPropertyChanged(nameof(IsReadOnlyFormatNode));
                 OnPropertyChanged(nameof(MaxVolume));
                 OnPropertyChanged(nameof(NodeTypeDisplayText));
                 SyncRoleDevicesFromSpecificLists();
@@ -103,6 +108,9 @@ public sealed partial class NodeViewModel : ViewModelBase
     public bool IsInputDevice => _nodeType == AudioNodeType.InputDevice;
     public bool IsOutputDevice => _nodeType == AudioNodeType.OutputDevice;
     public bool IsMixerNode => _nodeType == AudioNodeType.Mixer;
+    public bool IsManualQualityMode => IsMixerNode && _qualityMode == QualityMode.Manual;
+    public bool IsAutoQualityMode => IsMixerNode && _qualityMode != QualityMode.Manual;
+    public bool IsReadOnlyFormatNode => !IsManualQualityMode;
     public double MaxVolume => IsMixerNode ? 4.0 : 2.0;
 
     public string NodeTypeDisplayText => _nodeType switch
@@ -283,8 +291,45 @@ public sealed partial class NodeViewModel : ViewModelBase
         set
         {
             if (!IsMixerNode) return;
-            if (SetProperty(ref _qualityMode, value) && !_isUpdatingFromStore)
-                OnChanged?.Invoke();
+            if (SetProperty(ref _qualityMode, value))
+            {
+                if (value == QualityMode.Manual && !_isUpdatingFromStore)
+                {
+                    EnsureValidManualFormatValues();
+                }
+
+                OnPropertyChanged(nameof(IsManualQualityMode));
+                OnPropertyChanged(nameof(IsAutoQualityMode));
+                OnPropertyChanged(nameof(IsReadOnlyFormatNode));
+
+                if (!_isUpdatingFromStore)
+                    OnChanged?.Invoke();
+            }
+        }
+    }
+
+    private void EnsureValidManualFormatValues()
+    {
+        if (!AvailableSampleRates.Contains(_sampleRate))
+        {
+            int closestRate = AvailableSampleRates.OrderBy(r => Math.Abs(r - _sampleRate)).First();
+            SetProperty(ref _sampleRate, closestRate, nameof(SampleRate));
+            OnPropertyChanged(nameof(LatencyMsText));
+            OnPropertyChanged(nameof(FormatSummaryText));
+        }
+
+        if (!AvailableBitDepths.Contains(_bitDepth))
+        {
+            SetProperty(ref _bitDepth, 32, nameof(BitDepth));
+            OnPropertyChanged(nameof(FormatSummaryText));
+        }
+
+        if (!AvailableChannels.Contains(_channels))
+        {
+            int closestCh = AvailableChannels.OrderBy(c => Math.Abs(c - _channels)).First();
+            SetProperty(ref _channels, closestCh, nameof(Channels));
+            OnPropertyChanged(nameof(ChannelsText));
+            OnPropertyChanged(nameof(FormatSummaryText));
         }
     }
 
@@ -396,6 +441,10 @@ public sealed partial class NodeViewModel : ViewModelBase
                     EnableKeepAlive = mixerNode.EnableKeepAlive;
                     break;
             }
+
+            OnPropertyChanged(nameof(IsManualQualityMode));
+            OnPropertyChanged(nameof(IsAutoQualityMode));
+            OnPropertyChanged(nameof(IsReadOnlyFormatNode));
 
             ReconcilePins(InputPins, domainNode.InputPins, isInput: true, incomingLinks.Select(l => l.TargetPortId));
             ReconcilePins(OutputPins, domainNode.OutputPins, isInput: false, outgoingLinks.Select(l => l.SourcePortId));

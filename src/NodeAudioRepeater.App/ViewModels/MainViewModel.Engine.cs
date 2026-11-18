@@ -67,9 +67,28 @@ public sealed partial class MainViewModel
         UpdateDeviceCollectionDifferential(AvailableCaptureDevices, _audioService.GetCaptureDevices());
         UpdateDeviceCollectionDifferential(AvailableRenderDevices, _audioService.GetRenderDevices());
 
+        bool anyFormatChanged = false;
         foreach (var node in Nodes)
         {
+            int prevRate = node.SampleRate;
+            int prevBits = node.BitDepth;
+            int prevCh = node.Channels;
+
             node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
+
+            if (node.IsDeviceNode &&
+                (node.SampleRate != prevRate || node.BitDepth != prevBits || node.Channels != prevCh))
+            {
+                PushNodeViewModelToStore(node, notify: false);
+                anyFormatChanged = true;
+            }
+        }
+
+        if (anyFormatChanged)
+        {
+            _stateStore.RecalculateGraphState();
+            SyncProjectionsFromStore();
+            ApplyGraphToEngine();
         }
     }
 

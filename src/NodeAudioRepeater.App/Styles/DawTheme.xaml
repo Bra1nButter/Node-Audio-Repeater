@@ -4,6 +4,7 @@
 
     <converters:NodeTypeToColorConverter x:Key="NodeTypeToColorConverter"/>
     <converters:NodeTypeToBadgeTextConverter x:Key="NodeTypeToBadgeTextConverter"/>
+    <converters:QualityModeToDisplayConverter x:Key="QualityModeToDisplayConverter"/>
     <converters:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter"/>
     <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
 

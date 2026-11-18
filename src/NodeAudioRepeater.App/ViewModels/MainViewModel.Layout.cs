@@ -142,6 +142,10 @@ public sealed partial class MainViewModel
         ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
         ApplyGraphToEngine();
+        if (!_isRestoringHistory)
+        {
+            RecordUndoCheckpoint("Отобразить все устройства");
+        }
         StatusMessage = $"Отображены все аудиоустройства системы: входов {Nodes.Count(n => n.IsInputDevice)} (+{addedInputs}), выходов {Nodes.Count(n => n.IsOutputDevice)} (+{addedOutputs}).";
     }
 
@@ -183,6 +187,10 @@ public sealed partial class MainViewModel
         ExpandCanvasToFitNodes();
         UpdateDefaultRouteSelections();
         ApplyGraphToEngine();
+        if (!_isRestoringHistory)
+        {
+            RecordUndoCheckpoint("Скрыть незадействованные устройства");
+        }
         StatusMessage = $"Скрыты неиспользуемые устройства ({removedCount}). Активные узлы со связями сохранены.";
     }
 
@@ -201,6 +209,10 @@ public sealed partial class MainViewModel
 
         SyncProjectionsFromStore();
         ExpandCanvasToFitNodes();
+        if (!_isRestoringHistory)
+        {
+            RecordUndoCheckpoint("Автораскладка узлов");
+        }
         StatusMessage = "Узлы автоматически выровнены по колонкам без перекрытий.";
     }
 
