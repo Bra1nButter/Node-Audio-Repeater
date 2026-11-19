@@ -43,6 +43,8 @@ public sealed class StringDslService
                     sb.Append(" | Bits=").Append(inNode.DeviceFormat.BitDepth);
                     sb.Append(" | Ch=").Append(inNode.DeviceFormat.Channels);
                     sb.Append(" | Buffer=").Append(inNode.StreamConfig.BufferFrameSize);
+                    if (inNode.BufferMode != NodeBufferMode.Global)
+                        sb.Append(" | BufferMode=").Append(FormatBufferMode(inNode.BufferMode));
                     if (inNode.StreamConfig.ExclusiveMode)
                         sb.Append(" | Excl=True");
                     break;
@@ -54,6 +56,8 @@ public sealed class StringDslService
                     sb.Append(" | Bits=").Append(outNode.DeviceFormat.BitDepth);
                     sb.Append(" | Ch=").Append(outNode.DeviceFormat.Channels);
                     sb.Append(" | Buffer=").Append(outNode.StreamConfig.BufferFrameSize);
+                    if (outNode.BufferMode != NodeBufferMode.Global)
+                        sb.Append(" | BufferMode=").Append(FormatBufferMode(outNode.BufferMode));
                     if (outNode.StreamConfig.ExclusiveMode)
                         sb.Append(" | Excl=True");
                     break;
@@ -206,6 +210,7 @@ public sealed class StringDslService
         int bits = 32;
         int channels = 2;
         int buffer = 128;
+        NodeBufferMode? explicitBufferMode = null;
         float volume = 1.0f;
         bool mute = false;
         bool exclusive = false;
@@ -246,7 +251,21 @@ public sealed class StringDslService
                     break;
                 case "buffer":
                 case "buffersize":
-                    int.TryParse(val, out buffer);
+                    if (val.Equals("auto", StringComparison.OrdinalIgnoreCase) || val.Equals("авто", StringComparison.OrdinalIgnoreCase))
+                    {
+                        explicitBufferMode = NodeBufferMode.Auto;
+                    }
+                    else if (val.Equals("global", StringComparison.OrdinalIgnoreCase) || val.Equals("общий", StringComparison.OrdinalIgnoreCase))
+                    {
+                        explicitBufferMode = NodeBufferMode.Global;
+                    }
+                    else
+                    {
+                        int.TryParse(val, out buffer);
+                    }
+                    break;
+                case "buffermode":
+                    explicitBufferMode = ParseBufferMode(val);
                     break;
                 case "excl":
                 case "exclusive":
@@ -290,11 +309,19 @@ public sealed class StringDslService
         AudioNode node;
         if (type.Equals("Input", StringComparison.OrdinalIgnoreCase) || type.Equals("InputDevice", StringComparison.OrdinalIgnoreCase))
         {
-            node = new InputDeviceNode(id, name, deviceId, name, format, config);
+            node = new InputDeviceNode(id, name, deviceId, name, format, config)
+            {
+                BufferMode = explicitBufferMode ?? NodeBufferMode.Global,
+                ManualBufferFrameSize = buffer
+            };
         }
         else if (type.Equals("Output", StringComparison.OrdinalIgnoreCase) || type.Equals("OutputDevice", StringComparison.OrdinalIgnoreCase))
         {
-            node = new OutputDeviceNode(id, name, deviceId, name, format, config);
+            node = new OutputDeviceNode(id, name, deviceId, name, format, config)
+            {
+                BufferMode = explicitBufferMode ?? NodeBufferMode.Global,
+                ManualBufferFrameSize = buffer
+            };
         }
         else
         {
@@ -387,6 +414,20 @@ public sealed class StringDslService
         "autoworst" or "auto (худший источник)" or "worst" => QualityMode.AutoWorstSource,
         "autobest" or "auto (лучший источник)" or "best" => QualityMode.AutoBestSource,
         _ => QualityMode.Manual
+    };
+
+    private static string FormatBufferMode(NodeBufferMode mode) => mode switch
+    {
+        NodeBufferMode.Auto => "Auto",
+        NodeBufferMode.Manual => "Manual",
+        _ => "Global"
+    };
+
+    private static NodeBufferMode ParseBufferMode(string str) => str.ToLowerInvariant() switch
+    {
+        "auto" or "авто" => NodeBufferMode.Auto,
+        "manual" or "ручной" or "вручную" => NodeBufferMode.Manual,
+        _ => NodeBufferMode.Global
     };
 
     private static string Escape(string text) => text.Replace("\"", "\\\"");

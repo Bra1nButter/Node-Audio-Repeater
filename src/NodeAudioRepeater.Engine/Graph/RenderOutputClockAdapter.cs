@@ -5,10 +5,8 @@ namespace NodeAudioRepeater.Engine.Graph;
 
 /// <summary>
 /// Zero-allocation render-side clock-domain adapter for multi-output routing graphs.
-/// - Master Output uses ReadMaster() for bit-exact 1:1 lowest-latency playback.
-/// - Secondary Outputs (independent hardware/virtual DACs, e.g. VAC or secondary speakers at different rates/periods)
-///   use ReadSecondary() with clean priming, crossfaded backlog trim, and a phase-continuous 4-point Cubic Catmull-Rom
-///   micro-ASRC (+-2500 ppm) driven by a critically-damped time-scaled PI watermark controller.
+/// Supports bit-exact master playback, secondary micro-ASRC clock-drift tracking,
+/// and Tier A zero-click dynamic jitter cushion escalation.
 /// </summary>
 public sealed class RenderOutputClockAdapter
 {
@@ -28,6 +26,7 @@ public sealed class RenderOutputClockAdapter
 
     private int _hardwarePeriodFrames;
     private int _observedRenderPeriodFrames;
+    private int _extraJitterMarginFrames;
     private int _isLiveHardwareStream;
     private int _continuousBlocks;
     private int _primeElapsedFrames;
@@ -42,6 +41,7 @@ public sealed class RenderOutputClockAdapter
     public double CurrentDriftRatio => _currentDriftRatio;
     public bool EnableDriftCompensation { get; set; } = true;
     public bool IsLiveHardwareStream => Volatile.Read(ref _isLiveHardwareStream) != 0;
+    public int ExtraJitterMarginFrames => Volatile.Read(ref _extraJitterMarginFrames);
 
     public RenderOutputClockAdapter(
         string nodeName,
@@ -73,6 +73,21 @@ public sealed class RenderOutputClockAdapter
         }
     }
 
+    public bool TrySetExtraJitterMarginMs(int extraMs)
+    {
+        int clampedMs = Math.Clamp(extraMs, 0, 20);
+        int targetFrames = (int)Math.Ceiling(_nodeSampleRate * (clampedMs / 1000.0));
+        int maxAllowed = (_ringBuffer.Capacity / _channels) / 4;
+        targetFrames = Math.Min(targetFrames, maxAllowed);
+
+        int prev = Volatile.Read(ref _extraJitterMarginFrames);
+        if (targetFrames <= prev) return false;
+        Volatile.Write(ref _extraJitterMarginFrames, targetFrames);
+        return true;
+    }
+
+    public void ResetExtraJitterMargin() => Volatile.Write(ref _extraJitterMarginFrames, 0);
+
     public void Reset()
     {
         Array.Clear(_lastSamples);
@@ -86,11 +101,9 @@ public sealed class RenderOutputClockAdapter
         _wasInUnderrun = false;
         _hasDeliveredAudio = false;
         _isStartupPriming = IsLiveHardwareStream;
+        Volatile.Write(ref _extraJitterMarginFrames, 0);
     }
 
-    /// <summary>
-    /// Bit-exact 1:1 read path for the Master Clock output (0 extra latency).
-    /// </summary>
     public void ReadMaster(Span<float> dest, int frameCount, bool enableXrunProtection)
     {
         if (frameCount <= 0) return;
@@ -127,10 +140,6 @@ public sealed class RenderOutputClockAdapter
         }
     }
 
-    /// <summary>
-    /// Asynchronous secondary-output read path with startup/recovery priming and micro-ASRC clock-drift tracking.
-    /// Never pumps the global DSP graph, preventing cross-device clock fighting and capture starvation.
-    /// </summary>
     public void ReadSecondary(Span<float> dest, int frameCount, int masterPeriodFrames, bool enableXrunProtection)
     {
         if (frameCount <= 0) return;
@@ -145,14 +154,13 @@ public sealed class RenderOutputClockAdapter
             Math.Max(Volatile.Read(ref _hardwarePeriodFrames), Volatile.Read(ref _observedRenderPeriodFrames)),
             frameCount);
         int scaledMasterPeriod = Math.Max(16, (int)Math.Ceiling(Math.Max(masterPeriodFrames, 16) * ((double)_nodeSampleRate / _masterSampleRate)));
-        int jitterFrames = Math.Max(64, (int)Math.Ceiling(_nodeSampleRate * 0.002));
+        int jitterFrames = Math.Max(64, (int)Math.Ceiling(_nodeSampleRate * 0.002)) + Volatile.Read(ref _extraJitterMarginFrames);
 
-        // 1. Clean startup priming for live secondary outputs.
         if (enableXrunProtection && _isStartupPriming && isLive)
         {
             int primeCushion = Math.Min(maxRingFrames / 3, Math.Max(scaledMasterPeriod, jitterFrames));
             int requiredToStartFloats = (frameCount + primeCushion) * _channels;
-            int maxStartupWaitFrames = Math.Max(effectiveRenderPeriod * 4, _nodeSampleRate / 10); // ~100 ms ceiling
+            int maxStartupWaitFrames = Math.Max(effectiveRenderPeriod * 4, _nodeSampleRate / 10);
 
             if (_ringBuffer.Count < requiredToStartFloats && _primeElapsedFrames < maxStartupWaitFrames)
             {
@@ -173,14 +181,13 @@ public sealed class RenderOutputClockAdapter
             _wasInUnderrun = true;
         }
 
-        // 2. Time-bounded post-underrun recovery priming.
         if (enableXrunProtection && _wasInUnderrun && _hasDeliveredAudio)
         {
             int primeCushion = isLive
                 ? Math.Min(maxRingFrames / 3, Math.Max(scaledMasterPeriod, jitterFrames))
                 : 0;
             int requiredToResumeFloats = (frameCount + primeCushion) * _channels;
-            int maxResumeWaitFrames = Math.Max(effectiveRenderPeriod * 3, _nodeSampleRate / 16); // ~62 ms ceiling
+            int maxResumeWaitFrames = Math.Max(effectiveRenderPeriod * 3, _nodeSampleRate / 16);
 
             if (_ringBuffer.Count < requiredToResumeFloats)
             {
@@ -202,7 +209,6 @@ public sealed class RenderOutputClockAdapter
         bool performedBacklogTrim = false;
         int crossfadeFrames = Math.Min(32, frameCount);
 
-        // 3. Emergency backlog trim with 32-frame crossfade (> 75% capacity, e.g. after sleep/wake).
         if (enableXrunProtection)
         {
             int availableFloats = _ringBuffer.Count;
@@ -226,7 +232,6 @@ public sealed class RenderOutputClockAdapter
             }
         }
 
-        // 4. Update critically-damped PI clock-drift regulator.
         UpdateAdaptiveDriftController(frameCount, effectiveRenderPeriod, scaledMasterPeriod, maxRingFrames, enableXrunProtection);
 
         bool wantsAsrc = enableXrunProtection &&
@@ -331,9 +336,9 @@ public sealed class RenderOutputClockAdapter
 
     private double ComputeTargetFillFrames(int frameCount, int effectiveRenderPeriod, int scaledMasterPeriod, int maxRingFrames)
     {
-        double jitterFrames = Math.Max(64.0, _nodeSampleRate * 0.002);
+        double jitterFrames = Math.Max(64.0, _nodeSampleRate * 0.002) + Volatile.Read(ref _extraJitterMarginFrames);
         double rawTarget = effectiveRenderPeriod + (scaledMasterPeriod * 0.75) + jitterFrames;
-        return Math.Clamp(rawTarget, Math.Max(frameCount, 128.0), maxRingFrames * 0.40);
+        return Math.Clamp(rawTarget, Math.Max(frameCount, 128.0), maxRingFrames * 0.45);
     }
 
     private void UpdateAdaptiveDriftController(
@@ -373,7 +378,7 @@ public sealed class RenderOutputClockAdapter
 
         const double kp = 0.90;
         const double ki = 0.20;
-        const double maxDrift = 0.0025; // +-2500 ppm
+        const double maxDrift = 0.0025;
 
         double pTerm = kp * errorSeconds;
         double candidateIntegrator = _driftIntegrator + (ki * errorSeconds * dt);

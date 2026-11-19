@@ -13,6 +13,7 @@ public sealed record NodePresetDto
     public string? DeviceRole { get; init; }
     public AudioFormatDto Format { get; init; } = new();
     public int BufferSize { get; init; } = 128;
+    public NodeBufferModeDto? BufferMode { get; init; }
     public bool ExclusiveMode { get; init; }
     public QualityModeDto QualityMode { get; init; } = QualityModeDto.Manual;
     public bool EnableLimiter { get; init; } = true;

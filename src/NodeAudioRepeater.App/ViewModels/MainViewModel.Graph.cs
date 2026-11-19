@@ -9,6 +9,16 @@ namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    private int ResolveInitialBufferForDevice(AudioDeviceInfo? dev)
+    {
+        if (_isGlobalAutoBuffer)
+        {
+            int rate = dev?.DefaultFormat?.SampleRate ?? 48000;
+            return AutoBufferPolicy.ResolveInitialAutoBuffer(rate, dev?.PeriodCapabilities, _enableExclusiveModeByDefault);
+        }
+        return _masterBufferFrameSize;
+    }
+
     public void LoadDefaultTemplate()
     {
         StopEngine();
@@ -19,7 +29,8 @@ public sealed partial class MainViewModel
         var newGraph = new AudioRoutingGraphModel();
 
         var inFormat = capDev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
-        var inConfig = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, inFormat.SampleRate, inFormat.BitDepth, inFormat.Channels);
+        int inBuf = ResolveInitialBufferForDevice(capDev);
+        var inConfig = new AudioStreamConfig(inBuf, _enableExclusiveModeByDefault, inFormat.SampleRate, inFormat.BitDepth, inFormat.Channels);
         var inNode = new InputDeviceNode(
             "in-mic",
             capDev?.Name ?? "Микрофон / Вход",
@@ -30,7 +41,9 @@ public sealed partial class MainViewModel
         {
             PositionX = InputColumnX,
             PositionY = 60,
-            Volume = 1.0f
+            Volume = 1.0f,
+            BufferMode = NodeBufferMode.Global,
+            ManualBufferFrameSize = _masterBufferFrameSize
         };
 
         var repeaterNode = new AudioMixerNode("repeater-main", "Узел-Повторитель 1", 2, AudioFormat.StandardStereo48k)
@@ -44,7 +57,8 @@ public sealed partial class MainViewModel
         };
 
         var outFormat = renDev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
-        var outConfig = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, outFormat.SampleRate, outFormat.BitDepth, outFormat.Channels);
+        int outBuf = ResolveInitialBufferForDevice(renDev);
+        var outConfig = new AudioStreamConfig(outBuf, _enableExclusiveModeByDefault, outFormat.SampleRate, outFormat.BitDepth, outFormat.Channels);
         var outNode = new OutputDeviceNode(
             "out-speakers",
             renDev?.Name ?? "Динамики / Выход",
@@ -55,7 +69,9 @@ public sealed partial class MainViewModel
         {
             PositionX = OutputColumnX,
             PositionY = 60,
-            Volume = 1.0f
+            Volume = 1.0f,
+            BufferMode = NodeBufferMode.Global,
+            ManualBufferFrameSize = _masterBufferFrameSize
         };
 
         newGraph.AddNode(inNode);
@@ -84,7 +100,8 @@ public sealed partial class MainViewModel
 
         var dev = AvailableCaptureDevices.ElementAtOrDefault(count - 1) ?? AvailableCaptureDevices.FirstOrDefault();
         var fmt = dev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
-        var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
+        int buf = ResolveInitialBufferForDevice(dev);
+        var cfg = new AudioStreamConfig(buf, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
 
         double posX = x.HasValue ? Math.Max(0, x.Value) : InputColumnX;
         double posY = y.HasValue ? Math.Max(0, y.Value) : 50 + ((count - 1) * VerticalNodeSpacing);
@@ -98,7 +115,9 @@ public sealed partial class MainViewModel
             cfg)
         {
             PositionX = posX,
-            PositionY = posY
+            PositionY = posY,
+            BufferMode = NodeBufferMode.Global,
+            ManualBufferFrameSize = _masterBufferFrameSize
         };
 
         bool hasPending = _pendingConnectionSource != null;
@@ -173,7 +192,8 @@ public sealed partial class MainViewModel
 
         var dev = AvailableRenderDevices.ElementAtOrDefault(count - 1) ?? AvailableRenderDevices.FirstOrDefault();
         var fmt = dev?.DefaultFormat ?? new AudioFormat(48000, 24, 2, AudioEncoding.Pcm);
-        var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
+        int buf = ResolveInitialBufferForDevice(dev);
+        var cfg = new AudioStreamConfig(buf, _enableExclusiveModeByDefault, fmt.SampleRate, fmt.BitDepth, fmt.Channels);
 
         double posX = x.HasValue ? Math.Max(0, x.Value) : OutputColumnX;
         double posY = y.HasValue ? Math.Max(0, y.Value) : 50 + ((count - 1) * VerticalNodeSpacing);
@@ -187,7 +207,9 @@ public sealed partial class MainViewModel
             cfg)
         {
             PositionX = posX,
-            PositionY = posY
+            PositionY = posY,
+            BufferMode = NodeBufferMode.Global,
+            ManualBufferFrameSize = _masterBufferFrameSize
         };
 
         bool hasPending = _pendingConnectionSource != null;
@@ -235,10 +257,6 @@ public sealed partial class MainViewModel
         return false;
     }
 
-    /// <summary>
-    /// Inserts a new Repeater (AudioMixerNode) inline into an existing cable connection,
-    /// preserving original source/target pins, route volume, and mute state.
-    /// </summary>
     public NodeViewModel? InsertRepeaterOnConnection(ConnectionViewModel conn, double? canvasX = null, double? canvasY = null)
     {
         ArgumentNullException.ThrowIfNull(conn);
@@ -307,14 +325,10 @@ public sealed partial class MainViewModel
             RecordUndoCheckpoint("Вставка повторителя на кабель");
         }
 
-        StatusMessage = $"Вставлен узел-повторитель '{$"Повторитель {repIndex}"}' в маршрут '{srcNode.Name}' -> '{tgtNode.Name}'.";
+        StatusMessage = $"Вставлен узел-повторитель 'Повторитель {repIndex}' в маршрут '{srcNode.Name}' -> '{tgtNode.Name}'.";
         return Nodes.FirstOrDefault(n => string.Equals(n.Id, repId, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>
-    /// Detaches an existing cable from <paramref name="clickedPin"/> and returns the opposite node's pin
-    /// so the user can immediately re-attach the dangling cable to another node (or a newly created node).
-    /// </summary>
     public NodePinViewModel? DetachPinConnection(NodePinViewModel clickedPin)
     {
         if (clickedPin == null) return null;
@@ -376,8 +390,16 @@ public sealed partial class MainViewModel
 
         AudioNode copyDomain = source.NodeType switch
         {
-            AudioNodeType.InputDevice => new InputDeviceNode(newId, $"{source.Name} (Копия)", source.DeviceId, source.DeviceDisplayName, fmt, cfg),
-            AudioNodeType.OutputDevice => new OutputDeviceNode(newId, $"{source.Name} (Копия)", source.DeviceId, source.DeviceDisplayName, fmt, cfg),
+            AudioNodeType.InputDevice => new InputDeviceNode(newId, $"{source.Name} (Копия)", source.DeviceId, source.DeviceDisplayName, fmt, cfg)
+            {
+                BufferMode = source.BufferMode,
+                ManualBufferFrameSize = source.ManualBufferFrameSize
+            },
+            AudioNodeType.OutputDevice => new OutputDeviceNode(newId, $"{source.Name} (Копия)", source.DeviceId, source.DeviceDisplayName, fmt, cfg)
+            {
+                BufferMode = source.BufferMode,
+                ManualBufferFrameSize = source.ManualBufferFrameSize
+            },
             _ => new AudioMixerNode(newId, $"{source.Name} (Копия)", source.Channels, fmt)
             {
                 QualityMode = source.QualityMode,
@@ -626,6 +648,15 @@ public sealed partial class MainViewModel
 
     private void PushNodeViewModelToStore(NodeViewModel n, bool notify = true)
     {
+        int effectiveBuffer = n.IsAutoBufferAdjusted
+            ? n.BufferFrameSize
+            : ResolveEffectiveNodeBufferFrames(n);
+
+        if (n.IsDeviceNode && n.BufferFrameSize != effectiveBuffer && !n.IsAutoBufferAdjusted)
+        {
+            n.ApplyResolvedBufferFromContext(effectiveBuffer, _isGlobalAutoBuffer);
+        }
+
         _stateStore.UpdateNodeFromViewModel(
             n.Id,
             n.Name,
@@ -636,14 +667,16 @@ public sealed partial class MainViewModel
             n.SampleRate,
             n.BitDepth,
             n.Channels,
-            n.BufferFrameSize,
+            effectiveBuffer,
             n.ExclusiveMode,
             n.DeviceId,
             n.DeviceDisplayName,
             n.QualityMode,
             n.EnableLimiter,
             n.EnableKeepAlive,
-            notify);
+            notify,
+            n.IsDeviceNode ? n.BufferMode : null,
+            n.IsDeviceNode ? n.ManualBufferFrameSize : null);
     }
 
     public void SyncProjectionsFromStore()
@@ -684,12 +717,13 @@ public sealed partial class MainViewModel
                     vm.OnDisconnectAllRequested = DisconnectAllNodeLinks;
                     vm.OnDeleteRequested = RemoveNode;
                     vm.OnRestartRequested = n => RestartNode(n);
-                    vm.SyncFromDomain(dn, incoming, outgoing);
+                    vm.OnResetAutoBufferRequested = n => ResetNodeAutoBuffer(n);
+                    vm.SyncFromDomain(dn, incoming, outgoing, _isGlobalAutoBuffer);
                     Nodes.Add(vm);
                 }
                 else
                 {
-                    vm.SyncFromDomain(dn, incoming, outgoing);
+                    vm.SyncFromDomain(dn, incoming, outgoing, _isGlobalAutoBuffer);
                 }
             }
 
@@ -782,7 +816,7 @@ public sealed partial class MainViewModel
                         tgtVm.SampleRate,
                         tgtVm.BitDepth,
                         tgtVm.Channels,
-                        tgtVm.BufferFrameSize,
+                        tgtVm.DisplayBufferFrames,
                         tgtVm.NodeType,
                         tgtVm.QualityMode);
                     RouteRows.Add(row);
@@ -797,7 +831,7 @@ public sealed partial class MainViewModel
                         tgtVm.SampleRate,
                         tgtVm.BitDepth,
                         tgtVm.Channels,
-                        tgtVm.BufferFrameSize,
+                        tgtVm.DisplayBufferFrames,
                         tgtVm.NodeType,
                         tgtVm.QualityMode);
                 }
@@ -809,6 +843,8 @@ public sealed partial class MainViewModel
             DslErrorMessage = null;
 
             OnPropertyChanged(nameof(ActiveRoutesCount));
+            OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+            OnPropertyChanged(nameof(LatencyDisplay));
         }
         finally
         {

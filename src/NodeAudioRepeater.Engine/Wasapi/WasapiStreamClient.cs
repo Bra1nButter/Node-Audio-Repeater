@@ -12,7 +12,7 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 /// <summary>
 /// Production implementation of IAudioStreamClient managing real-time WASAPI capture and render,
 /// dedicated MMCSS Pro Audio threading, event-driven loops, actual hardware period exposure,
-/// and transparent hardware format/rate adaptation.
+/// hardware glitch telemetry (DataDiscontinuity / buffer starvation), and transparent hardware format/rate adaptation.
 /// </summary>
 public sealed partial class WasapiStreamClient : IAudioStreamClient
 {
@@ -37,6 +37,7 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
     private float[]? _channelAdaptBuffer;
     private float[]? _rateAdaptBuffer;
     private double _renderRateRemainder;
+    private long _hardwareDiscontinuityCount;
     private volatile bool _isRunning;
     private bool _disposed;
 
@@ -47,6 +48,7 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
     public int ActualBufferFrameSize => _audioClient?.BufferSize ?? _config.BufferFrameSize;
     public int ActualPeriodFrames => _audioClient?.ActualPeriodFrames ?? _config.BufferFrameSize;
     public double ActualLatencyMilliseconds => (double)ActualBufferFrameSize / _streamFormat.SampleRate * 1000.0;
+    public long HardwareDiscontinuityCount => Interlocked.Read(ref _hardwareDiscontinuityCount);
 
     public event EventHandler<Exception>? StreamErrorOccurred;
     public event EventHandler? DeviceInvalidated;
@@ -61,6 +63,9 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
 
         _waitHandles = new WaitHandle[] { _bufferReadyEvent, _stopEvent };
     }
+
+    public void ResetHardwareDiscontinuityCount() =>
+        Interlocked.Exchange(ref _hardwareDiscontinuityCount, 0);
 
     public void Start(AudioCallback callback)
     {
@@ -80,6 +85,7 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
             _stopEvent.Reset();
             _bufferReadyEvent.Reset();
             _renderRateRemainder = 0.0;
+            Interlocked.Exchange(ref _hardwareDiscontinuityCount, 0);
 
             WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat, _config.ExclusiveMode);
             _audioClient = new WasapiAudioClient(_mmDevice);

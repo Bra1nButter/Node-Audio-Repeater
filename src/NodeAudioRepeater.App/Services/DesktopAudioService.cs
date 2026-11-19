@@ -23,6 +23,7 @@ public sealed class DesktopAudioService : IDisposable
 {
     private readonly IAudioDeviceEnumerator _deviceEnumerator;
     private readonly AudioGraphEngine _engine;
+    private readonly AutoBufferSupervisor _autoBufferSupervisor = new();
     private readonly ConcurrentDictionary<string, float> _nodePeakLevels = new(StringComparer.OrdinalIgnoreCase);
 
     private int _bufferFrameSize = 128;
@@ -32,13 +33,21 @@ public sealed class DesktopAudioService : IDisposable
 
     public IAudioDeviceEnumerator DeviceEnumerator => _deviceEnumerator;
     public AudioGraphEngine Engine => _engine;
+    public AutoBufferSupervisor AutoBufferSupervisor => _autoBufferSupervisor;
     public bool IsRunning => _engine.IsRunning;
     public int BufferFrameSize => _bufferFrameSize;
+    public string? MasterClockNodeId => _engine.MasterClockNodeId;
 
     public bool EnableXrunProtection
     {
         get => _engine.EnableXrunProtection;
         set => _engine.EnableXrunProtection = value;
+    }
+
+    public bool EnableRuntimeAutoBufferAdjustment
+    {
+        get => _autoBufferSupervisor.IsEnabled;
+        set => _autoBufferSupervisor.IsEnabled = value;
     }
 
     public DesktopAudioService(IAudioDeviceEnumerator? deviceEnumerator = null)
@@ -87,9 +96,31 @@ public sealed class DesktopAudioService : IDisposable
 
     public (long Underruns, long Overruns) GetNodeXrunCounts(string nodeId) => _engine.GetNodeXrunCounts(nodeId);
 
+    public long GetNodeHardwareGlitchCount(string nodeId) => _engine.GetNodeHardwareGlitchCount(nodeId);
+
+    public int GetNodeActualPeriodFrames(string nodeId) => _engine.GetNodeActualPeriodFrames(nodeId);
+
+    public bool TryEscalateNodeJitterMarginMs(string nodeId, int extraMs) =>
+        _engine.ActivePlan?.TryEscalateNodeJitterMarginMs(nodeId, extraMs) ?? false;
+
+    public bool ReconfigureNodeBuffer(string nodeId, int newBufferFrameSize) =>
+        _engine.ReconfigureNodeBuffer(nodeId, newBufferFrameSize);
+
+    public void ResetNodeAutoBufferTuning(string nodeId)
+    {
+        _autoBufferSupervisor.ResetNode(nodeId);
+        _engine.ActivePlan?.ResetNodeJitterMargin(nodeId);
+    }
+
+    public void ResetAllAutoBufferTuning() => _autoBufferSupervisor.ResetAll();
+
     public void ResetNodeXrunCounters(string nodeId) => _engine.ResetNodeXrunCounters(nodeId);
 
-    public void RestartNode(string nodeId) => _engine.RestartNode(nodeId);
+    public void RestartNode(string nodeId)
+    {
+        _autoBufferSupervisor.ResetNode(nodeId);
+        _engine.RestartNode(nodeId);
+    }
 
     public void ApplyGraph(AudioRoutingGraphModel graph, int bufferFrameSize = 128)
     {
@@ -124,18 +155,27 @@ public sealed class DesktopAudioService : IDisposable
         if (_engine.Graph == null)
             throw new InvalidOperationException("No routing graph has been configured.");
 
+        _autoBufferSupervisor.ResetAll();
         _engine.Start();
     }
 
     public void Stop()
     {
         _engine.Stop();
+        _autoBufferSupervisor.ResetAll();
         _nodePeakLevels.Clear();
     }
 
     public void ResetXrunCounters()
     {
         _engine.ActivePlan?.ResetAllXrunCounters();
+        foreach (var client in _engine.ActiveClients.Values)
+        {
+            if (client is WasapiStreamClient wasapi)
+            {
+                wasapi.ResetHardwareDiscontinuityCount();
+            }
+        }
     }
 
     public EngineStats GetStats()

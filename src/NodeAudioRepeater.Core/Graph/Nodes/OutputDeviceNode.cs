@@ -5,7 +5,8 @@ using NodeAudioRepeater.Core.Models;
 namespace NodeAudioRepeater.Core.Graph;
 
 /// <summary>
-/// Hardware or virtual audio output (Render) node with dynamic input pin allocation (X occupied + 1 free).
+/// Hardware or virtual audio output (Render) node with dynamic input pin allocation (X occupied + 1 free)
+/// and per-node buffer policy (Global, Auto, or Manual).
 /// </summary>
 public sealed class OutputDeviceNode : AudioNode
 {
@@ -18,6 +19,8 @@ public sealed class OutputDeviceNode : AudioNode
 
     public string DeviceId { get; set; }
     public string AdapterName { get; set; }
+    public NodeBufferMode BufferMode { get; set; } = NodeBufferMode.Global;
+    public int ManualBufferFrameSize { get; set; }
 
     public AudioFormat DeviceFormat
     {
@@ -46,6 +49,7 @@ public sealed class OutputDeviceNode : AudioNode
         AdapterName = adapterName ?? name;
         _deviceFormat = deviceFormat ?? throw new ArgumentNullException(nameof(deviceFormat));
         StreamConfig = streamConfig ?? throw new ArgumentNullException(nameof(streamConfig));
+        ManualBufferFrameSize = streamConfig.BufferFrameSize;
 
         SyncDynamicPins([], []);
     }

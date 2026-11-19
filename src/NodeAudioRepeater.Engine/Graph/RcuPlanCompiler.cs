@@ -10,7 +10,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 
 /// <summary>
 /// Compiles the mutable AudioRoutingGraphModel into an immutable GraphExecutionPlan.
-/// Allocates rate-scaled ring buffers, CaptureSteps, and RenderOutputClockAdapters ONLY for active/connected nodes.
+/// Sizes scratch slots and ring buffers safely from per-node buffer settings (up to 2048+ frames) and sample rates.
 /// </summary>
 public sealed partial class RcuPlanCompiler
 {
@@ -62,12 +62,24 @@ public sealed partial class RcuPlanCompiler
             : activeNodes.OfType<InputDeviceNode>().FirstOrDefault()?.DeviceFormat.SampleRate
               ?? 48000;
 
+        int maxNodeBufferFrames = activeNodes
+            .Select(n => n switch
+            {
+                InputDeviceNode inN => inN.StreamConfig.BufferFrameSize,
+                OutputDeviceNode outN => outN.StreamConfig.BufferFrameSize,
+                _ => safeBufferFrames
+            })
+            .DefaultIfEmpty(safeBufferFrames)
+            .Max();
+
+        int effectiveMaxBuffer = Math.Max(safeBufferFrames, maxNodeBufferFrames);
+
         int maxSampleRate = activeNodes.Select(n => resolvedNodeFormats[n.Id].SampleRate).DefaultIfEmpty(48000).Max();
         int minSampleRate = activeNodes.Select(n => resolvedNodeFormats[n.Id].SampleRate).DefaultIfEmpty(48000).Min();
         int maxChannels = Math.Max(2, activeNodes.Select(n => resolvedNodeFormats[n.Id].Channels).DefaultIfEmpty(2).Max());
         double maxRateScale = Math.Max(1.0, (double)maxSampleRate / Math.Max(8000, Math.Min(masterSampleRate, minSampleRate)));
 
-        int maxQuantumFrames = Math.Clamp(safeBufferFrames * 4, 512, 2048);
+        int maxQuantumFrames = Math.Clamp(Math.Max(effectiveMaxBuffer * 2, safeBufferFrames * 4), 512, 4096);
         int maxScratchFramesPerBuffer = (int)Math.Ceiling(maxQuantumFrames * maxRateScale) + 32;
 
         long generation = Interlocked.Increment(ref _generationCounter);
@@ -87,8 +99,9 @@ public sealed partial class RcuPlanCompiler
         foreach (var node in activeNodes.OfType<InputDeviceNode>())
         {
             var inFormat = resolvedNodeFormats[node.Id];
+            int nodeBuf = Math.Max(node.StreamConfig.BufferFrameSize, safeBufferFrames);
             int minCapFrames = Math.Max(8192, (int)Math.Ceiling(inFormat.SampleRate * 0.17));
-            int requiredCapCapacity = Math.Max(safeBufferFrames * 16, minCapFrames) * inFormat.Channels;
+            int requiredCapCapacity = Math.Max(nodeBuf * 8, minCapFrames) * inFormat.Channels;
             var prevCapBuffer = previousPlan?.GetCaptureBuffer(node.Id);
             var ringBuffer = (prevCapBuffer != null &&
                               prevCapBuffer.Capacity >= requiredCapCapacity &&
@@ -243,8 +256,9 @@ public sealed partial class RcuPlanCompiler
 
             if (node is OutputDeviceNode outDevice)
             {
+                int nodeBuf = Math.Max(outDevice.StreamConfig.BufferFrameSize, safeBufferFrames);
                 int minRenFrames = Math.Max(8192, (int)Math.Ceiling(nodeSampleRate * 0.17));
-                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, minRenFrames) * nodeChannels;
+                int requiredRenCapacity = Math.Max(nodeBuf * 8, minRenFrames) * nodeChannels;
                 var prevRenBuffer = previousPlan?.GetRenderBuffer(outDevice.Id);
                 var renderRingBuffer = (prevRenBuffer != null &&
                                         prevRenBuffer.Capacity >= requiredRenCapacity &&

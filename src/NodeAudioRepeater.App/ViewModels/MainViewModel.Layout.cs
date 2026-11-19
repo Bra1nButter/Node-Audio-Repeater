@@ -59,12 +59,15 @@ public sealed partial class MainViewModel
                     while (graph.GetNode(id) != null)
                         id = $"in-sys-{++idx}";
 
-                    var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, capDev.DefaultFormat.SampleRate, capDev.DefaultFormat.BitDepth, capDev.DefaultFormat.Channels);
+                    int buf = ResolveInitialBufferForDevice(capDev);
+                    var cfg = new AudioStreamConfig(buf, _enableExclusiveModeByDefault, capDev.DefaultFormat.SampleRate, capDev.DefaultFormat.BitDepth, capDev.DefaultFormat.Channels);
                     var inNode = new InputDeviceNode(id, capDev.Name, capDev.Id, capDev.Name, capDev.DefaultFormat, cfg)
                     {
                         PositionX = InputColumnX,
                         PositionY = 50 + ((idx - 1) * VerticalNodeSpacing),
-                        Volume = 1.0f
+                        Volume = 1.0f,
+                        BufferMode = NodeBufferMode.Global,
+                        ManualBufferFrameSize = _masterBufferFrameSize
                     };
                     graph.AddNode(inNode);
                     addedInputs++;
@@ -107,12 +110,15 @@ public sealed partial class MainViewModel
                     while (graph.GetNode(id) != null)
                         id = $"out-sys-{++idx}";
 
-                    var cfg = new AudioStreamConfig(_masterBufferFrameSize, _enableExclusiveModeByDefault, renDev.DefaultFormat.SampleRate, renDev.DefaultFormat.BitDepth, renDev.DefaultFormat.Channels);
+                    int buf = ResolveInitialBufferForDevice(renDev);
+                    var cfg = new AudioStreamConfig(buf, _enableExclusiveModeByDefault, renDev.DefaultFormat.SampleRate, renDev.DefaultFormat.BitDepth, renDev.DefaultFormat.Channels);
                     var outNode = new OutputDeviceNode(id, renDev.Name, renDev.Id, renDev.Name, renDev.DefaultFormat, cfg)
                     {
                         PositionX = OutputColumnX,
                         PositionY = 50 + ((idx - 1) * VerticalNodeSpacing),
-                        Volume = 1.0f
+                        Volume = 1.0f,
+                        BufferMode = NodeBufferMode.Global,
+                        ManualBufferFrameSize = _masterBufferFrameSize
                     };
                     graph.AddNode(outNode);
                     addedOutputs++;

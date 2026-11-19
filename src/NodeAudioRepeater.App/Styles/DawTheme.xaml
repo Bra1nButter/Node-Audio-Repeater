@@ -22,7 +22,7 @@
     <SolidColorBrush x:Key="AlertYellowBrush" Color="#FACC15"/>
     <SolidColorBrush x:Key="AccentRedBrush" Color="#EF4444"/>
 
-    <!-- 3-Zone Segmented dB VU Meter Gradient (268px Track: 0..201px Green [-48..-12dB], 201..251.25px Yellow [-12..-3dB], 251.25..268px Red [-3..0dB]) -->
+    <!-- 3-Zone Segmented dB VU Meter Gradient -->
     <LinearGradientBrush x:Key="DawPeakMeterBrush" MappingMode="Absolute" StartPoint="0,0" EndPoint="268,0">
         <GradientStop Color="#10B981" Offset="0.0"/>
         <GradientStop Color="#22C55E" Offset="0.749"/>
@@ -77,6 +77,47 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- State-Colored ON / MUTE Node Button Style -->
+    <Style x:Key="DawMuteToggleButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="#143326"/>
+        <Setter Property="BorderBrush" Value="#10B981"/>
+        <Setter Property="Foreground" Value="#34D399"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="Padding" Value="6,1"/>
+        <Setter Property="FontSize" Value="10"/>
+        <Setter Property="Height" Value="20"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="border"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Margin="{TemplateBinding Padding}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="border" Property="Opacity" Value="0.88"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="border" Property="Opacity" Value="0.72"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMuted}" Value="True">
+                <Setter Property="Background" Value="#451A1A"/>
+                <Setter Property="BorderBrush" Value="#EF4444"/>
+                <Setter Property="Foreground" Value="#FCA5A5"/>
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Dark DAW CheckBox Style -->
@@ -393,6 +434,18 @@
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Padding" Value="7,1,20,1"/>
         <Setter Property="Background" Value="#14141A"/>
+    </Style>
+
+    <!-- Node Buffer ComboBox Style with Amber Highlight when Auto adjusted buffer during runtime -->
+    <Style x:Key="DawNodeBufferComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource DawCompactComboBoxStyle}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsAutoBufferAdjusted}" Value="True">
+                <Setter Property="Background" Value="#3A2B10"/>
+                <Setter Property="BorderBrush" Value="#F59E0B"/>
+                <Setter Property="BorderThickness" Value="1.5"/>
+                <Setter Property="Foreground" Value="#FDE047"/>
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Slider Style -->

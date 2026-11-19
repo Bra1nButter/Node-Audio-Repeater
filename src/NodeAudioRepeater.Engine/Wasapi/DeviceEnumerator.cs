@@ -15,7 +15,7 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Hardware audio device enumerator and hotplug monitor utilizing Windows Core Audio (MMDevice API).
-/// Reads authentic Windows system format from PKEY_AudioEngine_DeviceFormat reconciled with live Shared MixFormat.
+/// Reads authentic Windows system format and IAudioClient3 period capabilities for Auto buffer sizing.
 /// </summary>
 public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 {
@@ -180,6 +180,7 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
             }
 
             bool exclusiveSupported = DetermineExclusiveSupport(audioClient, mixFormat);
+            var periodCaps = QueryPeriodCapabilities(audioClient, mixFormat, systemFormat.SampleRate);
 
             return new AudioDeviceInfo(
                 id: dev.ID,
@@ -188,8 +189,47 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
                 isCapture: isCapture,
                 defaultFormat: systemFormat,
                 supportsExclusive: exclusiveSupported
-            );
+            )
+            {
+                PeriodCapabilities = periodCaps
+            };
         });
+    }
+
+    private static AudioDevicePeriodCapabilities? QueryPeriodCapabilities(AudioClient client, WaveFormat? mixFormat, int sampleRate)
+    {
+        try
+        {
+            if (client.SupportsAudioClient3 && mixFormat != null)
+            {
+                AudioClientPeriodInfo info = client.GetSharedModeEnginePeriod(mixFormat);
+                return new AudioDevicePeriodCapabilities(
+                    MinPeriodFrames: Math.Max(16, (int)info.MinPeriodInFrames),
+                    MaxPeriodFrames: Math.Max(16, (int)info.MaxPeriodInFrames),
+                    FundamentalPeriodFrames: Math.Max(1, (int)info.FundamentalPeriodInFrames),
+                    DefaultPeriodFrames: Math.Max(16, (int)info.DefaultPeriodInFrames),
+                    SupportsAudioClient3: true);
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            int defaultFrames = Math.Max(16, WasapiAudioClient.ComputeFrameCountFromHns(client.DefaultDevicePeriod, Math.Max(8000, sampleRate)));
+            int minFrames = Math.Max(16, WasapiAudioClient.ComputeFrameCountFromHns(client.MinimumDevicePeriod, Math.Max(8000, sampleRate)));
+            return new AudioDevicePeriodCapabilities(
+                MinPeriodFrames: minFrames,
+                MaxPeriodFrames: Math.Max(defaultFrames, minFrames),
+                FundamentalPeriodFrames: Math.Max(1, minFrames),
+                DefaultPeriodFrames: defaultFrames,
+                SupportsAudioClient3: false);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static AudioFormat? TryReadSystemPropertyFormat(MMDevice dev)

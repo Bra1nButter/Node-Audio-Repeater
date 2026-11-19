@@ -73,14 +73,23 @@ public sealed partial class MainViewModel
             int prevRate = node.SampleRate;
             int prevBits = node.BitDepth;
             int prevCh = node.Channels;
+            int prevBuf = node.BufferFrameSize;
 
             node.SyncAvailableDevices(AvailableCaptureDevices, AvailableRenderDevices);
 
-            if (node.IsDeviceNode &&
-                (node.SampleRate != prevRate || node.BitDepth != prevBits || node.Channels != prevCh))
+            if (node.IsDeviceNode)
             {
-                PushNodeViewModelToStore(node, notify: false);
-                anyFormatChanged = true;
+                if (node.IsEffectiveAutoBuffer && !node.IsAutoBufferAdjusted)
+                {
+                    int autoBuf = node.ResolveAutoInitialBufferFrames();
+                    node.ApplyResolvedBufferFromContext(autoBuf, _isGlobalAutoBuffer);
+                }
+
+                if (node.SampleRate != prevRate || node.BitDepth != prevBits || node.Channels != prevCh || node.BufferFrameSize != prevBuf)
+                {
+                    PushNodeViewModelToStore(node, notify: false);
+                    anyFormatChanged = true;
+                }
             }
         }
 
@@ -136,6 +145,13 @@ public sealed partial class MainViewModel
     {
         ArgumentNullException.ThrowIfNull(node);
         node.ResetDiagnostics();
+
+        if (node.IsEffectiveAutoBuffer)
+        {
+            ResetNodeAutoBuffer(node);
+            return;
+        }
+
         _audioService.RestartNode(node.Id);
 
         string? engineErr = _audioService.GetNodeError(node.Id);
@@ -148,6 +164,33 @@ public sealed partial class MainViewModel
         {
             StatusMessage = $"Узел '{node.Name}' успешно перезапущен.";
         }
+    }
+
+    public void ResetNodeAutoBuffer(NodeViewModel node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (!node.IsDeviceNode) return;
+
+        node.ClearAutoBufferAdjustment();
+        _audioService.ResetNodeAutoBufferTuning(node.Id);
+
+        int baseline = ResolveEffectiveNodeBufferFrames(node);
+        node.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
+        PushNodeViewModelToStore(node, notify: false);
+
+        if (_isRunning)
+        {
+            _audioService.ReconfigureNodeBuffer(node.Id, baseline);
+            _audioService.RestartNode(node.Id);
+        }
+        else
+        {
+            ApplyGraphToEngine();
+        }
+
+        OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+        UpdateLatencyDisplay();
+        StatusMessage = $"Авто-буфер узла '{node.Name}' сброшен к базовому ({baseline} сэмплов).";
     }
 
     private void SyncGainAndMuteToEngine()
@@ -177,7 +220,8 @@ public sealed partial class MainViewModel
         try
         {
             var graph = BuildCoreGraphModel();
-            _audioService.ApplyGraph(graph, _masterBufferFrameSize);
+            int engineBaseBuffer = GetMasterDisplayBufferFrames();
+            _audioService.ApplyGraph(graph, engineBaseBuffer);
             UpdateLatencyDisplay();
         }
         catch (Exception ex)
@@ -188,7 +232,8 @@ public sealed partial class MainViewModel
 
     private void UpdateLatencyDisplay()
     {
-        double latency = _sampleRate > 0 ? ((double)_masterBufferFrameSize / _sampleRate) * 1000.0 : 1.33;
+        int activeFrames = GetMasterDisplayBufferFrames();
+        double latency = _sampleRate > 0 ? ((double)activeFrames / _sampleRate) * 1000.0 : 1.33;
         MeasuredLatencyMs = Math.Round(latency, 2);
         OnPropertyChanged(nameof(LatencyDisplay));
     }
@@ -205,9 +250,28 @@ public sealed partial class MainViewModel
         {
             _audioService.ClearAllNodeErrors();
             _audioService.ResetXrunCounters();
-            foreach (var n in Nodes)
+            _audioService.ResetAllAutoBufferTuning();
+
+            _isSyncing = true;
+            try
             {
-                n.ResetDiagnostics();
+                foreach (var n in Nodes)
+                {
+                    n.ResetDiagnostics();
+                    n.ClearAutoBufferAdjustment();
+                    n.ActiveHardwareBufferFrames = 0;
+
+                    if (n.IsDeviceNode && n.IsEffectiveAutoBuffer)
+                    {
+                        int baseline = n.ResolveAutoInitialBufferFrames();
+                        n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
+                        PushNodeViewModelToStore(n, notify: false);
+                    }
+                }
+            }
+            finally
+            {
+                _isSyncing = false;
             }
 
             ApplyGraphToEngine();
@@ -221,9 +285,17 @@ public sealed partial class MainViewModel
                 {
                     n.SetError(err);
                 }
+
+                if (n.IsDeviceNode)
+                {
+                    int actual = _audioService.GetNodeActualPeriodFrames(n.Id);
+                    if (actual > 0) n.ActiveHardwareBufferFrames = actual;
+                }
             }
 
-            StatusMessage = $"Повторитель активен. Буфер: {_masterBufferFrameSize} сэмплов (~{_measuredLatencyMs:0.0} мс).";
+            OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+            UpdateLatencyDisplay();
+            StatusMessage = $"Повторитель активен. Буфер: {LatencyDisplay}.";
         }
         catch (Exception ex)
         {
@@ -240,10 +312,32 @@ public sealed partial class MainViewModel
             IsRunning = false;
             _audioService.ClearAllNodeErrors();
             _audioService.ResetXrunCounters();
-            foreach (var n in Nodes)
+            _audioService.ResetAllAutoBufferTuning();
+
+            _isSyncing = true;
+            try
             {
-                n.ResetDiagnostics();
+                foreach (var n in Nodes)
+                {
+                    n.ResetDiagnostics();
+                    n.ClearAutoBufferAdjustment();
+                    n.ActiveHardwareBufferFrames = 0;
+
+                    if (n.IsDeviceNode && n.IsEffectiveAutoBuffer)
+                    {
+                        int baseline = n.ResolveAutoInitialBufferFrames();
+                        n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
+                        PushNodeViewModelToStore(n, notify: false);
+                    }
+                }
             }
+            finally
+            {
+                _isSyncing = false;
+            }
+
+            OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+            UpdateLatencyDisplay();
             StatusMessage = "Повторитель остановлен.";
         }
         catch (Exception ex)
@@ -281,10 +375,66 @@ public sealed partial class MainViewModel
         Overruns = stats.Overruns;
         SampleRate = stats.SampleRate;
 
+        string? masterId = _audioService.MasterClockNodeId;
+        bool anyAutoChanged = false;
+
         foreach (var n in Nodes)
         {
             var (nodeUnderruns, nodeOverruns) = _audioService.GetNodeXrunCounts(n.Id);
             n.UpdateXrunState(nodeUnderruns, nodeOverruns, now);
+
+            if (n.IsDeviceNode)
+            {
+                int actualPeriod = _audioService.GetNodeActualPeriodFrames(n.Id);
+                if (actualPeriod > 0 && n.ActiveHardwareBufferFrames != actualPeriod)
+                {
+                    n.ActiveHardwareBufferFrames = actualPeriod;
+                    if (string.Equals(n.Id, masterId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        UpdateLatencyDisplay();
+                    }
+                }
+
+                if (n.IsEffectiveAutoBuffer && _enableRuntimeAutoBufferAdjustment)
+                {
+                    long hwGlitches = _audioService.GetNodeHardwareGlitchCount(n.Id);
+                    long totalGlitches = nodeUnderruns + nodeOverruns + hwGlitches;
+                    bool isMaster = string.Equals(n.Id, masterId, StringComparison.OrdinalIgnoreCase);
+
+                    var action = _audioService.AutoBufferSupervisor.EvaluateNode(
+                        nodeId: n.Id,
+                        isAutoMode: true,
+                        isMasterOutput: isMaster,
+                        currentBufferFrames: n.DisplayBufferFrames,
+                        sampleRate: n.SampleRate,
+                        capabilities: n.SelectedDevice?.PeriodCapabilities,
+                        exclusiveMode: n.ExclusiveMode,
+                        totalGlitches: totalGlitches,
+                        now: now);
+
+                    if (action != null)
+                    {
+                        if (action.EscalatedCushion)
+                        {
+                            _audioService.TryEscalateNodeJitterMarginMs(n.Id, action.ExtraCushionMs);
+                            n.MarkAutoBufferAdjusted(n.DisplayBufferFrames, action.ExtraCushionMs, action.Reason);
+                            StatusMessage = $"Авто-буфер [{n.Name}]: {action.Reason}.";
+                            anyAutoChanged = true;
+                        }
+                        else if (action.EscalatedHardwareBuffer)
+                        {
+                            if (_audioService.ReconfigureNodeBuffer(n.Id, action.NewBufferFrames))
+                            {
+                                n.MarkAutoBufferAdjusted(action.NewBufferFrames, action.ExtraCushionMs, action.Reason);
+                                int newActual = _audioService.GetNodeActualPeriodFrames(n.Id);
+                                if (newActual > 0) n.ActiveHardwareBufferFrames = newActual;
+                                StatusMessage = $"Авто-буфер [{n.Name}]: {action.Reason}.";
+                                anyAutoChanged = true;
+                            }
+                        }
+                    }
+                }
+            }
 
             string? err = _audioService.GetNodeError(n.Id);
             if (!string.IsNullOrWhiteSpace(err))
@@ -320,6 +470,12 @@ public sealed partial class MainViewModel
 
                 n.UpdatePeakLevel(smoothedPeak, now);
             }
+        }
+
+        if (anyAutoChanged)
+        {
+            OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+            UpdateLatencyDisplay();
         }
     }
 

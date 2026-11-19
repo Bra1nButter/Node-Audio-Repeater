@@ -7,7 +7,8 @@ public sealed record UndoRedoSnapshot(
     string PresetJson,
     int MasterBufferFrameSize,
     bool IsAllSystemDevicesShown,
-    string Description);
+    string Description,
+    bool IsGlobalAutoBuffer = false);
 
 /// <summary>
 /// Classic bounded Undo / Redo history manager (default capacity = 30 actions)
@@ -152,6 +153,7 @@ public sealed class UndoRedoService
 
     private static bool SnapshotsEqual(UndoRedoSnapshot a, UndoRedoSnapshot b) =>
         a.MasterBufferFrameSize == b.MasterBufferFrameSize &&
+        a.IsGlobalAutoBuffer == b.IsGlobalAutoBuffer &&
         a.IsAllSystemDevicesShown == b.IsAllSystemDevicesShown &&
         string.Equals(a.PresetJson, b.PresetJson, StringComparison.Ordinal);
 }

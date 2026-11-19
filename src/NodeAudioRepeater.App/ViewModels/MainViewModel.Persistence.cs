@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Graph;
+using NodeAudioRepeater.Core.Models;
 using NodeAudioRepeater.Core.Serialization;
 using NodeAudioRepeater.Core.Serialization.Devices;
 using NodeAudioRepeater.Core.Serialization.Dtos;
@@ -281,7 +282,8 @@ public sealed partial class MainViewModel
         var graph = BuildCoreGraphModel();
         var engineSettings = new EngineSettingsDto
         {
-            DefaultLatency = _masterBufferFrameSize
+            DefaultLatency = _masterBufferFrameSize,
+            AutoBufferMode = _isGlobalAutoBuffer
         };
         return graph.ToPresetDto(presetName, engineSettings);
     }
@@ -295,7 +297,7 @@ public sealed partial class MainViewModel
     private UndoRedoSnapshot CaptureUndoSnapshot(string description)
     {
         string json = ExportPresetToJson("UndoSnapshot");
-        return new UndoRedoSnapshot(json, _masterBufferFrameSize, _isAllSystemDevicesShown, description);
+        return new UndoRedoSnapshot(json, _masterBufferFrameSize, _isAllSystemDevicesShown, description, _isGlobalAutoBuffer);
     }
 
     private void RecordUndoCheckpoint(string description, string? coalesceKey = null)
@@ -339,7 +341,10 @@ public sealed partial class MainViewModel
             var graph = dto.ToGraphModel();
 
             _masterBufferFrameSize = Math.Clamp(snapshot.MasterBufferFrameSize, 16, 4096);
+            _isGlobalAutoBuffer = snapshot.IsGlobalAutoBuffer;
             OnPropertyChanged(nameof(MasterBufferFrameSize));
+            OnPropertyChanged(nameof(IsGlobalAutoBuffer));
+            SyncGlobalBufferOptionInternal();
             UpdateLatencyDisplay();
 
             _isAllSystemDevicesShown = snapshot.IsAllSystemDevicesShown;
@@ -386,12 +391,16 @@ public sealed partial class MainViewModel
         _startMinimized = s.StartMinimized;
         _minimizeToTrayOnClose = s.MinimizeToTrayOnClose;
         _masterBufferFrameSize = Math.Clamp(s.DefaultBufferFrameSize > 0 ? s.DefaultBufferFrameSize : 64, 16, 4096);
+        _isGlobalAutoBuffer = s.GlobalAutoBufferMode;
+        _enableRuntimeAutoBufferAdjustment = s.EnableRuntimeAutoBufferAdjustment;
         _enableXrunProtection = s.EnableXrunProtection;
         _enableExclusiveModeByDefault = s.EnableExclusiveModeByDefault;
         _showMinimap = s.ShowMinimap;
         _startupProfileId = s.StartupProfileId;
         _startupProfileName = s.StartupProfileName;
         _audioService.EnableXrunProtection = _enableXrunProtection;
+        _audioService.EnableRuntimeAutoBufferAdjustment = _enableRuntimeAutoBufferAdjustment;
+        SyncGlobalBufferOptionInternal();
         UpdateLatencyDisplay();
     }
 
@@ -404,6 +413,8 @@ public sealed partial class MainViewModel
             StartMinimized = _startMinimized,
             MinimizeToTrayOnClose = _minimizeToTrayOnClose,
             DefaultBufferFrameSize = _masterBufferFrameSize,
+            GlobalAutoBufferMode = _isGlobalAutoBuffer,
+            EnableRuntimeAutoBufferAdjustment = _enableRuntimeAutoBufferAdjustment,
             EnableXrunProtection = _enableXrunProtection,
             EnableExclusiveModeByDefault = _enableExclusiveModeByDefault,
             ShowMinimap = _showMinimap,
@@ -437,6 +448,20 @@ public sealed partial class MainViewModel
             {
                 node.PositionX = pos.X;
                 node.PositionY = pos.Y;
+            }
+
+            if (!_isGlobalAutoBuffer)
+            {
+                if (node is InputDeviceNode inN && inN.BufferMode == NodeBufferMode.Global && inN.StreamConfig.BufferFrameSize != _masterBufferFrameSize)
+                {
+                    inN.BufferMode = NodeBufferMode.Manual;
+                    inN.ManualBufferFrameSize = inN.StreamConfig.BufferFrameSize;
+                }
+                else if (node is OutputDeviceNode outN && outN.BufferMode == NodeBufferMode.Global && outN.StreamConfig.BufferFrameSize != _masterBufferFrameSize)
+                {
+                    outN.BufferMode = NodeBufferMode.Manual;
+                    outN.ManualBufferFrameSize = outN.StreamConfig.BufferFrameSize;
+                }
             }
         }
 
@@ -522,7 +547,10 @@ public sealed partial class MainViewModel
         var dto = report.Preset;
         var graph = dto.ToGraphModel();
         _masterBufferFrameSize = Math.Clamp(dto.EngineSettings?.DefaultLatency ?? 64, 16, 4096);
+        _isGlobalAutoBuffer = dto.EngineSettings?.AutoBufferMode ?? false;
         OnPropertyChanged(nameof(MasterBufferFrameSize));
+        OnPropertyChanged(nameof(IsGlobalAutoBuffer));
+        SyncGlobalBufferOptionInternal();
         UpdateLatencyDisplay();
 
         foreach (var node in graph.Nodes)
@@ -541,6 +569,17 @@ public sealed partial class MainViewModel
                 {
                     inDev.AdapterName = $"{inDev.Name} (Отключено)";
                 }
+
+                if (inDev.BufferMode == NodeBufferMode.Auto || (inDev.BufferMode == NodeBufferMode.Global && _isGlobalAutoBuffer))
+                {
+                    var devInfo = AvailableCaptureDevices.FirstOrDefault(d => string.Equals(d.Id, inDev.DeviceId, StringComparison.OrdinalIgnoreCase));
+                    int resolvedBuf = AutoBufferPolicy.ResolveInitialAutoBuffer(inDev.DeviceFormat.SampleRate, devInfo?.PeriodCapabilities, inDev.StreamConfig.ExclusiveMode);
+                    inDev.StreamConfig = new AudioStreamConfig(resolvedBuf, inDev.StreamConfig.ExclusiveMode, inDev.DeviceFormat.SampleRate, inDev.DeviceFormat.BitDepth, inDev.DeviceFormat.Channels);
+                }
+                else if (inDev.BufferMode == NodeBufferMode.Global)
+                {
+                    inDev.StreamConfig = new AudioStreamConfig(_masterBufferFrameSize, inDev.StreamConfig.ExclusiveMode, inDev.DeviceFormat.SampleRate, inDev.DeviceFormat.BitDepth, inDev.DeviceFormat.Channels);
+                }
             }
             else if (node is OutputDeviceNode outDev)
             {
@@ -552,6 +591,17 @@ public sealed partial class MainViewModel
                 else if (resolution?.Status == DeviceResolutionStatus.MissingPlaceholder)
                 {
                     outDev.AdapterName = $"{outDev.Name} (Отключено)";
+                }
+
+                if (outDev.BufferMode == NodeBufferMode.Auto || (outDev.BufferMode == NodeBufferMode.Global && _isGlobalAutoBuffer))
+                {
+                    var devInfo = AvailableRenderDevices.FirstOrDefault(d => string.Equals(d.Id, outDev.DeviceId, StringComparison.OrdinalIgnoreCase));
+                    int resolvedBuf = AutoBufferPolicy.ResolveInitialAutoBuffer(outDev.DeviceFormat.SampleRate, devInfo?.PeriodCapabilities, outDev.StreamConfig.ExclusiveMode);
+                    outDev.StreamConfig = new AudioStreamConfig(resolvedBuf, outDev.StreamConfig.ExclusiveMode, outDev.DeviceFormat.SampleRate, outDev.DeviceFormat.BitDepth, outDev.DeviceFormat.Channels);
+                }
+                else if (outDev.BufferMode == NodeBufferMode.Global)
+                {
+                    outDev.StreamConfig = new AudioStreamConfig(_masterBufferFrameSize, outDev.StreamConfig.ExclusiveMode, outDev.DeviceFormat.SampleRate, outDev.DeviceFormat.BitDepth, outDev.DeviceFormat.Channels);
                 }
             }
         }

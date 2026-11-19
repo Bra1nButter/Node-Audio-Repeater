@@ -15,8 +15,8 @@ public enum RoutingMutationKind
 
 /// <summary>
 /// Central hidden Single Source of Truth (SSoT) for the routing system.
-/// Distinguishes structural/format mutations from gain/mute/keep-alive or layout updates
-/// so the audio engine only recompiles RCU plans when topology or formats actually change.
+/// Preserves per-node buffer modes (Global / Auto / Manual) and distinguishes structural mutations
+/// from gain/mute/keep-alive or layout updates.
 /// </summary>
 public sealed class AudioRoutingStateStore
 {
@@ -133,7 +133,9 @@ public sealed class AudioRoutingStateStore
         QualityMode qualityMode,
         bool enableLimiter,
         bool enableKeepAlive = false,
-        bool notify = true)
+        bool notify = true,
+        NodeBufferMode? bufferMode = null,
+        int? manualBufferFrameSize = null)
     {
         var node = _graph.GetNode(nodeId);
         if (node == null) return RoutingMutationKind.MetadataOrLayoutChanged;
@@ -151,6 +153,7 @@ public sealed class AudioRoutingStateStore
         int safeBits = (bitDepth is 16 or 24 or 32) ? bitDepth : 32;
         int safeCh = Math.Clamp(channels, 1, 32);
         int safeBuf = Math.Clamp(bufferFrameSize, 16, 8192);
+        int safeManualBuf = Math.Clamp(manualBufferFrameSize ?? safeBuf, 16, 8192);
         var encoding = safeBits == 32 ? AudioEncoding.IeeeFloat : AudioEncoding.Pcm;
         var format = new AudioFormat(safeRate, safeBits, safeCh, encoding);
 
@@ -159,32 +162,40 @@ public sealed class AudioRoutingStateStore
         switch (node)
         {
             case InputDeviceNode inNode:
+                NodeBufferMode nextInMode = bufferMode ?? inNode.BufferMode;
                 string newInAdapter = string.IsNullOrWhiteSpace(deviceDisplayName) ? name : deviceDisplayName;
                 if (!string.Equals(inNode.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) ||
                     !Equals(inNode.DeviceFormat, format) ||
                     inNode.StreamConfig.BufferFrameSize != safeBuf ||
-                    inNode.StreamConfig.ExclusiveMode != exclusiveMode)
+                    inNode.StreamConfig.ExclusiveMode != exclusiveMode ||
+                    inNode.BufferMode != nextInMode)
                 {
                     formatOrHardwareChanged = true;
                 }
                 inNode.DeviceId = deviceId;
                 inNode.AdapterName = newInAdapter;
                 inNode.DeviceFormat = format;
+                inNode.BufferMode = nextInMode;
+                inNode.ManualBufferFrameSize = safeManualBuf;
                 inNode.StreamConfig = new AudioStreamConfig(safeBuf, exclusiveMode, safeRate, safeBits, safeCh);
                 break;
 
             case OutputDeviceNode outNode:
+                NodeBufferMode nextOutMode = bufferMode ?? outNode.BufferMode;
                 string newOutAdapter = string.IsNullOrWhiteSpace(deviceDisplayName) ? name : deviceDisplayName;
                 if (!string.Equals(outNode.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) ||
                     !Equals(outNode.DeviceFormat, format) ||
                     outNode.StreamConfig.BufferFrameSize != safeBuf ||
-                    outNode.StreamConfig.ExclusiveMode != exclusiveMode)
+                    outNode.StreamConfig.ExclusiveMode != exclusiveMode ||
+                    outNode.BufferMode != nextOutMode)
                 {
                     formatOrHardwareChanged = true;
                 }
                 outNode.DeviceId = deviceId;
                 outNode.AdapterName = newOutAdapter;
                 outNode.DeviceFormat = format;
+                outNode.BufferMode = nextOutMode;
+                outNode.ManualBufferFrameSize = safeManualBuf;
                 outNode.StreamConfig = new AudioStreamConfig(safeBuf, exclusiveMode, safeRate, safeBits, safeCh);
                 break;
 

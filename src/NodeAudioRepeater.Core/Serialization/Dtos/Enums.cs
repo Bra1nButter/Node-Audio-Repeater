@@ -33,3 +33,11 @@ public enum AudioEncodingDto
     IeeeFloat = 3,
     Extensible = 4
 }
+
+[JsonConverter(typeof(JsonStringEnumConverter<NodeBufferModeDto>))]
+public enum NodeBufferModeDto
+{
+    Global = 0,
+    Auto = 1,
+    Manual = 2
+}

@@ -19,6 +19,7 @@ namespace NodeAudioRepeater.Core.Serialization.Json;
 [JsonSerializable(typeof(AudioFormatDto))]
 [JsonSerializable(typeof(PortDto))]
 [JsonSerializable(typeof(LinkPresetDto))]
+[JsonSerializable(typeof(NodeBufferModeDto))]
 [JsonSerializable(typeof(float[][]))]
 [JsonSerializable(typeof(List<GraphPresetDto>))]
 public sealed partial class GraphPresetJsonContext : JsonSerializerContext

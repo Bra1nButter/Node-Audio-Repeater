@@ -38,7 +38,7 @@ public static class PresetMappingExtensions
                     Channels = p.Channels
                 })).ToList();
 
-                var (nodeType, devId, adapterName, devRole, format, bufSize, excl, qMode, limiter, keepAlive) = node switch
+                var (nodeType, devId, adapterName, devRole, format, bufSize, bufMode, excl, qMode, limiter, keepAlive) = node switch
                 {
                     InputDeviceNode inNode => (
                         NodeTypeDto.InputDevice,
@@ -46,7 +46,8 @@ public static class PresetMappingExtensions
                         inNode.AdapterName,
                         (string?)null,
                         AudioFormatDto.FromAudioFormat(inNode.DeviceFormat),
-                        inNode.StreamConfig.BufferFrameSize,
+                        inNode.BufferMode == NodeBufferMode.Manual ? inNode.ManualBufferFrameSize : inNode.StreamConfig.BufferFrameSize,
+                        (NodeBufferModeDto?)MapBufferModeToDto(inNode.BufferMode),
                         inNode.StreamConfig.ExclusiveMode,
                         QualityModeDto.Manual,
                         false,
@@ -58,7 +59,8 @@ public static class PresetMappingExtensions
                         outNode.AdapterName,
                         (string?)null,
                         AudioFormatDto.FromAudioFormat(outNode.DeviceFormat),
-                        outNode.StreamConfig.BufferFrameSize,
+                        outNode.BufferMode == NodeBufferMode.Manual ? outNode.ManualBufferFrameSize : outNode.StreamConfig.BufferFrameSize,
+                        (NodeBufferModeDto?)MapBufferModeToDto(outNode.BufferMode),
                         outNode.StreamConfig.ExclusiveMode,
                         QualityModeDto.Manual,
                         false,
@@ -71,6 +73,7 @@ public static class PresetMappingExtensions
                         (string?)null,
                         AudioFormatDto.FromAudioFormat(mixerNode.BusFormat ?? AudioFormat.StandardStereo48k),
                         defaultBuffer,
+                        (NodeBufferModeDto?)null,
                         false,
                         MapQualityModeToDto(mixerNode.QualityMode),
                         mixerNode.EnableSafetyLimiter,
@@ -83,6 +86,7 @@ public static class PresetMappingExtensions
                         (string?)null,
                         new AudioFormatDto(),
                         defaultBuffer,
+                        (NodeBufferModeDto?)null,
                         false,
                         QualityModeDto.Manual,
                         true,
@@ -101,6 +105,7 @@ public static class PresetMappingExtensions
                     DeviceRole = devRole,
                     Format = format,
                     BufferSize = bufSize,
+                    BufferMode = bufMode,
                     ExclusiveMode = excl,
                     QualityMode = qMode,
                     EnableLimiter = limiter,
@@ -150,17 +155,23 @@ public static class PresetMappingExtensions
         ArgumentNullException.ThrowIfNull(preset);
 
         var graph = new AudioRoutingGraphModel();
+        int globalDefaultLatency = preset.EngineSettings?.DefaultLatency ?? 128;
 
         foreach (var nodeDto in preset.Nodes)
         {
             var format = nodeDto.Format.ToAudioFormat();
+            int safeBuf = Math.Clamp(nodeDto.BufferSize, 16, 8192);
             var streamConfig = new AudioStreamConfig(
-                bufferFrameSize: Math.Clamp(nodeDto.BufferSize, 16, 8192),
+                bufferFrameSize: safeBuf,
                 exclusiveMode: nodeDto.ExclusiveMode,
                 targetSampleRate: format.SampleRate,
                 targetBitDepth: format.BitDepth,
                 targetChannels: format.Channels
             );
+
+            NodeBufferMode resolvedBufferMode = nodeDto.BufferMode.HasValue
+                ? MapBufferModeFromDto(nodeDto.BufferMode.Value)
+                : (safeBuf != globalDefaultLatency ? NodeBufferMode.Manual : NodeBufferMode.Global);
 
             string adapterName = string.IsNullOrWhiteSpace(nodeDto.AdapterName) ? nodeDto.Name : nodeDto.AdapterName;
 
@@ -172,14 +183,22 @@ public static class PresetMappingExtensions
                     nodeDto.DeviceId ?? Guid.NewGuid().ToString(),
                     adapterName,
                     format,
-                    streamConfig),
+                    streamConfig)
+                {
+                    BufferMode = resolvedBufferMode,
+                    ManualBufferFrameSize = safeBuf
+                },
                 NodeTypeDto.OutputDevice => new OutputDeviceNode(
                     nodeDto.Id,
                     nodeDto.Name,
                     nodeDto.DeviceId ?? Guid.NewGuid().ToString(),
                     adapterName,
                     format,
-                    streamConfig),
+                    streamConfig)
+                {
+                    BufferMode = resolvedBufferMode,
+                    ManualBufferFrameSize = safeBuf
+                },
                 NodeTypeDto.Mixer => new AudioMixerNode(
                     nodeDto.Id,
                     nodeDto.Name,
@@ -262,5 +281,19 @@ public static class PresetMappingExtensions
         QualityModeDto.AutoWorstSource => QualityMode.AutoWorstSource,
         QualityModeDto.AutoBestSource => QualityMode.AutoBestSource,
         _ => QualityMode.Manual
+    };
+
+    private static NodeBufferModeDto MapBufferModeToDto(NodeBufferMode mode) => mode switch
+    {
+        NodeBufferMode.Auto => NodeBufferModeDto.Auto,
+        NodeBufferMode.Manual => NodeBufferModeDto.Manual,
+        _ => NodeBufferModeDto.Global
+    };
+
+    private static NodeBufferMode MapBufferModeFromDto(NodeBufferModeDto dto) => dto switch
+    {
+        NodeBufferModeDto.Auto => NodeBufferMode.Auto,
+        NodeBufferModeDto.Manual => NodeBufferMode.Manual,
+        _ => NodeBufferMode.Global
     };
 }

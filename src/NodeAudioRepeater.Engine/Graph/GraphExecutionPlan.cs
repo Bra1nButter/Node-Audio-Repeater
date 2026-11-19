@@ -107,6 +107,32 @@ public sealed class GraphExecutionPlan : IDisposable
         }
     }
 
+    public bool TryEscalateNodeJitterMarginMs(string nodeId, int extraMs)
+    {
+        bool changed = false;
+        if (_captureSteps.TryGetValue(nodeId, out var cap))
+        {
+            changed |= cap.TrySetExtraJitterMarginMs(extraMs);
+        }
+        if (_renderAdapters.TryGetValue(nodeId, out var ren))
+        {
+            changed |= ren.TrySetExtraJitterMarginMs(extraMs);
+        }
+        return changed;
+    }
+
+    public void ResetNodeJitterMargin(string nodeId)
+    {
+        if (_captureSteps.TryGetValue(nodeId, out var cap))
+        {
+            cap.ResetExtraJitterMargin();
+        }
+        if (_renderAdapters.TryGetValue(nodeId, out var ren))
+        {
+            ren.ResetExtraJitterMargin();
+        }
+    }
+
     public RenderOutputClockAdapter? GetRenderAdapter(string nodeId) =>
         _renderAdapters.GetValueOrDefault(nodeId);
 

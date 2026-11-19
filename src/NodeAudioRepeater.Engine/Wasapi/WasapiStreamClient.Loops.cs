@@ -29,6 +29,7 @@ public sealed partial class WasapiStreamClient
             if (audioClient == null) return;
             var captureClient = audioClient.AudioCaptureClient;
             audioClient.Start();
+            int packetsSeen = 0;
 
             while (_isRunning)
             {
@@ -60,6 +61,13 @@ public sealed partial class WasapiStreamClient
 
                     try
                     {
+                        packetsSeen++;
+                        // Ignore initial packet discontinuity that Windows routinely flags immediately after Start()
+                        if (packetsSeen > 4 && (bufferFlags & AudioClientBufferFlags.DataDiscontinuity) != 0)
+                        {
+                            Interlocked.Increment(ref _hardwareDiscontinuityCount);
+                        }
+
                         bool isSilent = (bufferFlags & AudioClientBufferFlags.Silent) != 0;
                         int hwChannels = _hardwareFormat.Channels;
                         int targetChannels = _streamFormat.Channels;
@@ -186,6 +194,7 @@ public sealed partial class WasapiStreamClient
             int hwChannels = _hardwareFormat.Channels;
             int streamChannels = _streamFormat.Channels;
             bool isExclusive = audioClient.IsExclusive;
+            int renderTicks = 0;
 
             int prefillFrames = totalBufferFrames;
             if (prefillFrames > 0)
@@ -228,9 +237,16 @@ public sealed partial class WasapiStreamClient
                 {
                     int padding = audioClient.CurrentPadding;
                     framesToWrite = totalBufferFrames - padding;
+
+                    // In Shared Mode, padding == 0 after warmup means the hardware endpoint buffer starved completely.
+                    if (renderTicks > 6 && totalBufferFrames > audioClient.ActualPeriodFrames && padding == 0)
+                    {
+                        Interlocked.Increment(ref _hardwareDiscontinuityCount);
+                    }
                 }
 
                 if (framesToWrite <= 0) continue;
+                renderTicks++;
 
                 IntPtr pDst = renderClient.GetBuffer(framesToWrite);
                 AudioClientBufferFlags flags = AudioClientBufferFlags.None;

@@ -13,6 +13,8 @@ public sealed class AppSettingsModel
     public bool StartMinimized { get; set; }
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public int DefaultBufferFrameSize { get; set; } = 64;
+    public bool GlobalAutoBufferMode { get; set; }
+    public bool EnableRuntimeAutoBufferAdjustment { get; set; } = true;
     public bool EnableXrunProtection { get; set; } = true;
     public bool EnableExclusiveModeByDefault { get; set; }
     public bool ShowMinimap { get; set; } = true;

@@ -9,7 +9,7 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 /// <summary>
 /// Low-level WASAPI audio client wrapper handling Exclusive & Shared mode initialization,
 /// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED retry protocol, IAudioClient3 integration,
-/// actual negotiated period reporting, and native MixFormat fallback.
+/// large-buffer (1024/2048) Shared Mode allocation, actual negotiated period reporting, and native MixFormat fallback.
 /// </summary>
 public sealed class WasapiAudioClient : IDisposable
 {
@@ -127,38 +127,43 @@ public sealed class WasapiAudioClient : IDisposable
             try
             {
                 AudioClientPeriodInfo periodInfo = _client.GetSharedModeEnginePeriod(preferredSharedFormat);
-                uint periodFrames = periodInfo.MinPeriodInFrames;
+                bool wantsLargerThanMaxPeriod = config.BufferFrameSize > (periodInfo.MaxPeriodInFrames * 1.25);
 
-                if (config.BufferFrameSize > 0)
+                if (!wantsLargerThanMaxPeriod)
                 {
-                    uint requested = (uint)config.BufferFrameSize;
-                    periodFrames = Math.Clamp(requested, periodInfo.MinPeriodInFrames, periodInfo.MaxPeriodInFrames);
+                    uint periodFrames = periodInfo.MinPeriodInFrames;
 
-                    if (periodInfo.FundamentalPeriodInFrames > 0)
+                    if (config.BufferFrameSize > 0)
                     {
-                        uint rem = periodFrames % periodInfo.FundamentalPeriodInFrames;
-                        if (rem != 0)
+                        uint requested = (uint)config.BufferFrameSize;
+                        periodFrames = Math.Clamp(requested, periodInfo.MinPeriodInFrames, periodInfo.MaxPeriodInFrames);
+
+                        if (periodInfo.FundamentalPeriodInFrames > 0)
                         {
-                            uint roundedUp = periodFrames + (periodInfo.FundamentalPeriodInFrames - rem);
-                            uint roundedDown = periodFrames - rem;
-                            periodFrames = (roundedUp <= periodInfo.MaxPeriodInFrames)
-                                ? roundedUp
-                                : Math.Max(periodInfo.MinPeriodInFrames, roundedDown);
+                            uint rem = periodFrames % periodInfo.FundamentalPeriodInFrames;
+                            if (rem != 0)
+                            {
+                                uint roundedUp = periodFrames + (periodInfo.FundamentalPeriodInFrames - rem);
+                                uint roundedDown = periodFrames - rem;
+                                periodFrames = (roundedUp <= periodInfo.MaxPeriodInFrames)
+                                    ? roundedUp
+                                    : Math.Max(periodInfo.MinPeriodInFrames, roundedDown);
+                            }
                         }
+
+                        periodFrames = Math.Clamp(periodFrames, periodInfo.MinPeriodInFrames, periodInfo.MaxPeriodInFrames);
                     }
 
-                    periodFrames = Math.Clamp(periodFrames, periodInfo.MinPeriodInFrames, periodInfo.MaxPeriodInFrames);
+                    _client.InitializeSharedAudioStream(
+                        AudioClientStreamFlags.EventCallback,
+                        periodFrames,
+                        preferredSharedFormat,
+                        Guid.Empty);
+
+                    _negotiatedWaveFormat = preferredSharedFormat;
+                    _actualPeriodFrames = (int)periodFrames;
+                    initialized = true;
                 }
-
-                _client.InitializeSharedAudioStream(
-                    AudioClientStreamFlags.EventCallback,
-                    periodFrames,
-                    preferredSharedFormat,
-                    Guid.Empty);
-
-                _negotiatedWaveFormat = preferredSharedFormat;
-                _actualPeriodFrames = (int)periodFrames;
-                initialized = true;
             }
             catch (COMException)
             {
@@ -174,7 +179,7 @@ public sealed class WasapiAudioClient : IDisposable
             {
                 long defaultPeriodHns = _client.DefaultDevicePeriod;
                 long requestedHns = ComputeHnsDuration(Math.Max(config.BufferFrameSize, 128), preferredSharedFormat.SampleRate);
-                long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns);
+                long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns * 2);
                 var flags = ReferenceEquals(preferredSharedFormat, nativeMixFormat)
                     ? AudioClientStreamFlags.EventCallback
                     : (AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality);
@@ -207,7 +212,7 @@ public sealed class WasapiAudioClient : IDisposable
                 var rateMatchedFormat = WaveFormat.CreateIeeeFloatWaveFormat(waveFormat.SampleRate, mixFormat.Channels);
                 long defaultPeriodHns = _client.DefaultDevicePeriod;
                 long requestedHns = ComputeHnsDuration(Math.Max(config.BufferFrameSize, 128), rateMatchedFormat.SampleRate);
-                long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns);
+                long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns * 2);
 
                 _client.Initialize(
                     AudioClientShareMode.Shared,
@@ -234,7 +239,7 @@ public sealed class WasapiAudioClient : IDisposable
             var mixFormat = _client.MixFormat;
             long defaultPeriodHns = _client.DefaultDevicePeriod;
             long requestedHns = ComputeHnsDuration(Math.Max(config.BufferFrameSize, 128), mixFormat.SampleRate);
-            long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns);
+            long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns * 2);
 
             _client.Initialize(
                 AudioClientShareMode.Shared,

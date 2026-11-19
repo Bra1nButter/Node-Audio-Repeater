@@ -1,115 +1,97 @@
 # Справочник API Node Audio Repeater
 
-## 1. Центральное хранилище (`AudioRoutingStateStore`), Профили (`ProfileLibraryService`) и История (`UndoRedoService`)
+## 1. Модель буферов (`NodeBufferMode`, `AutoBufferPolicy`, `AutoBufferSupervisor`)
 
 ```csharp
-public sealed record AudioProfileInfo(
-    string Id,
-    string Name,
-    string FilePath,
-    DateTimeOffset UpdatedAt,
-    bool IsStartupProfile = false);
+public enum NodeBufferMode { Global = 0, Auto = 1, Manual = 2 }
 
-public sealed class ProfileLibraryService
+public sealed record AudioDevicePeriodCapabilities(
+    int MinPeriodFrames,
+    int MaxPeriodFrames,
+    int FundamentalPeriodFrames,
+    int DefaultPeriodFrames,
+    bool SupportsAudioClient3);
+
+public static class AutoBufferPolicy
 {
-    public string ProfilesDirectory { get; }
-    public IReadOnlyList<AudioProfileInfo> GetAllProfiles(string? startupProfileId = null);
-    public bool ProfileExists(string? profileId);
-    public AudioProfileInfo SaveProfile(string name, GraphPresetDto preset, string? existingProfileId = null, string? startupProfileId = null);
-    public PresetLoadReport? LoadProfile(string profileId);
-    public AudioProfileInfo? RenameProfile(string profileId, string newName, string? startupProfileId = null);
-    public AudioProfileInfo? DuplicateProfile(string profileId, string? newName = null, string? startupProfileId = null);
-    public bool DeleteProfile(string profileId);
+    public static readonly int[] StandardBufferSizes = [64, 128, 256, 512, 1024, 2048];
+    public static int ResolveInitialAutoBuffer(int sampleRate, AudioDevicePeriodCapabilities? capabilities, bool exclusiveMode);
+    public static int GetNextEscalationBufferSize(int currentFrames, int sampleRate, AudioDevicePeriodCapabilities? capabilities, bool exclusiveMode);
 }
 
-public sealed class UndoRedoService
+public sealed class AutoBufferSupervisor
 {
-    public const int DefaultCapacity = 30;
-    public bool CanUndo { get; }
-    public bool CanRedo { get; }
-    public int UndoCount { get; }
-    public int RedoCount { get; }
+    public bool IsEnabled { get; set; }
+    public AutoBufferEscalationAction? EvaluateNode(
+        string nodeId, bool isAutoMode, bool isMasterOutput, int currentBufferFrames,
+        int sampleRate, AudioDevicePeriodCapabilities? capabilities, bool exclusiveMode,
+        long totalGlitches, DateTimeOffset now);
+    public void ResetNode(string nodeId);
+    public void ResetAll();
 }
-```
-
-В `AppSettingsModel`:
-```csharp
-public string? StartupProfileId { get; set; }
-public string? StartupProfileName { get; set; }
-```
-
-В `MainViewModel`:
-```csharp
-public ObservableCollection<AudioProfileInfo> Profiles { get; }
-public ObservableCollection<AudioProfileInfo> StartupProfileOptions { get; }
-public AudioProfileInfo? SelectedProfile { get; set; }
-public AudioProfileInfo? SelectedStartupProfileOption { get; set; }
-public string? StartupProfileId { get; }
-
-public AudioProfileInfo CreateProfileFromCurrent(string? profileName);
-public AudioProfileInfo SaveCurrentProfile();
-public bool LoadProfileById(string profileId, bool recordUndo = true);
-public AudioProfileInfo? RenameProfile(string profileId, string newName);
-public AudioProfileInfo? DuplicateProfile(string profileId);
-public bool DeleteProfile(string profileId);
-public void SetStartupProfile(string? profileId);
-
-public bool Undo();
-public bool Redo();
-public void AddInputNode(double? x, double? y);
-public void AddRepeaterNode(double? x, double? y);
-public void AddOutputNode(double? x, double? y);
-public NodeViewModel? InsertRepeaterOnConnection(ConnectionViewModel conn, double? canvasX = null, double? canvasY = null);
-public NodePinViewModel? DetachPinConnection(NodePinViewModel clickedPin);
-public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin);
 ```
 
 ---
 
-## 2. Адаптивный захват (`CaptureStep`), Развязка выходов (`RenderOutputClockAdapter`), План (`GraphExecutionPlan`) и Анти-сон (`VolumeStep`)
+## 2. Хранилище (`AudioRoutingStateStore`), Профили (`ProfileLibraryService`), История (`UndoRedoService`) и ViewModel
+
+```csharp
+// В MainViewModel:
+public static int[] AvailableBufferSizes => [64, 128, 256, 512, 1024, 2048];
+public static IReadOnlyList<BufferOptionItem> GlobalBufferOptions { get; } // Авто, 64..2048
+public BufferOptionItem SelectedGlobalBufferOption { get; set; }
+public bool IsGlobalAutoBuffer { get; set; }
+public bool EnableRuntimeAutoBufferAdjustment { get; set; }
+public bool HasAnyAutoAdjustedNode { get; }
+public void ResetNodeAutoBuffer(NodeViewModel node);
+
+// В NodeViewModel:
+public static IReadOnlyList<BufferOptionItem> NodeBufferOptions { get; } // Общий, Авто, 64..2048
+public NodeBufferMode BufferMode { get; set; }
+public BufferOptionItem SelectedBufferOption { get; set; }
+public bool IsEffectiveAutoBuffer { get; }
+public bool IsAutoBufferAdjusted { get; }
+public int ActiveHardwareBufferFrames { get; set; }
+public RelayCommand ResetAutoBufferCommand { get; }
+```
+
+---
+
+## 3. Адаптивный захват (`CaptureStep`), Развязка выходов (`RenderOutputClockAdapter`), План (`GraphExecutionPlan`) и Анти-сон (`VolumeStep`)
 
 ```csharp
 public sealed class CaptureStep : IGraphExecutionStep
 {
     public bool EnableXrunProtection { get; set; }
-    public bool EnableDriftCompensation { get; set; } // 4-point Cubic Catmull-Rom micro-ASRC (+-2500 ppm)
+    public bool EnableDriftCompensation { get; set; }
     public double CurrentDriftRatio { get; }
     public int EffectivePeriodFrames { get; }
+    public int ExtraJitterMarginFrames { get; }
     public void SetHardwarePeriodFrames(int periodFrames);
+    public bool TrySetExtraJitterMarginMs(int extraMs);
+    public void ResetExtraJitterMargin();
     public void NotifyCapturePacket(int packetFrames);
 }
 
 public sealed class RenderOutputClockAdapter
 {
-    public string NodeName { get; }
     public int SampleRate { get; }
-    public int Channels { get; }
     public double CurrentDriftRatio { get; }
-    public bool EnableDriftCompensation { get; set; }
     public bool IsLiveHardwareStream { get; }
+    public int ExtraJitterMarginFrames { get; }
     public void SetHardwarePeriodFrames(int periodFrames);
+    public bool TrySetExtraJitterMarginMs(int extraMs);
+    public void ResetExtraJitterMargin();
     public void ReadMaster(Span<float> dest, int frameCount, bool enableXrunProtection);
     public void ReadSecondary(Span<float> dest, int frameCount, int masterPeriodFrames, bool enableXrunProtection);
-    public void Reset();
 }
 
 public sealed class GraphExecutionPlan : IDisposable
 {
     public int MasterSampleRate { get; }
-    public void NotifyCapturePacket(string nodeId, int frameCount);
-    public void SetCaptureHardwarePeriod(string nodeId, int periodFrames);
-    public void SetRenderHardwarePeriod(string nodeId, int periodFrames);
-    public RenderOutputClockAdapter? GetRenderAdapter(string nodeId);
-    public int GetRenderSampleRate(string nodeId);
-    public void GetTotalXrunCounts(out long underruns, out long overruns); // Zero-allocation telemetry
+    public bool TryEscalateNodeJitterMarginMs(string nodeId, int extraMs);
+    public void ResetNodeJitterMargin(string nodeId);
+    public void GetTotalXrunCounts(out long underruns, out long overruns);
     public void ResetAllXrunCounters();
-}
-
-public sealed class VolumeStep : IGraphExecutionStep
-{
-    public const double KeepAliveFrequencyHz = 18.0;
-    public const float KeepAliveAmplitude = 0.005f; // -46 dBFS
-    public bool EnableKeepAlive { get; set; }
-    public float ConsumePeak();
 }
 ```

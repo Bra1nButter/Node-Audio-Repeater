@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
@@ -18,7 +19,8 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
-/// Supports multi-profile management with configurable startup profile, 30-step Undo/Redo, and Background Tray Mode.
+/// Supports Global/Auto/Manual per-node buffers (64..2048), Variant-A runtime AutoBufferSupervisor with visual highlight,
+/// multi-profile management with configurable startup profile, 30-step Undo/Redo, and Background Tray Mode.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -50,6 +52,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _isRunning;
     private bool _isInBackgroundTrayMode;
     private int _masterBufferFrameSize = 64;
+    private bool _isGlobalAutoBuffer;
+    private bool _enableRuntimeAutoBufferAdjustment = true;
+    private BufferOptionItem _selectedGlobalBufferOption = BufferOptionItem.ForGlobal(false, 64);
     private double _measuredLatencyMs = 1.33;
     private int _sampleRate = 48000;
     private long _underruns;
@@ -62,6 +67,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _isRestoringHistory;
     private bool _suppressUndoRecording;
     private bool _isSyncingProfiles;
+    private bool _isSyncingGlobalBufferOption;
     private string? _pendingUndoCoalesceKey;
     private bool _hasUnappliedDslEdits;
     private bool _disposed;
@@ -117,7 +123,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public AppSettingsService SettingsService => _settingsService;
     public PresetDeviceResolutionReport? LastDeviceResolutionReport { get; private set; }
 
-    public static int[] AvailableBufferSizes => [64, 128, 256, 512, 1024];
+    public static int[] AvailableBufferSizes => [64, 128, 256, 512, 1024, 2048];
+    public static IReadOnlyList<BufferOptionItem> GlobalBufferOptions => BufferOptionItem.GlobalOptions;
     public static QualityMode[] AvailableQualityModes => [QualityMode.Manual, QualityMode.AutoWorstSource, QualityMode.AutoBestSource];
     public static int[] AvailableSampleRates => [44100, 48000, 96000, 192000];
     public static int[] AvailableBitDepths => [16, 24, 32];
@@ -332,6 +339,19 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public bool EnableRuntimeAutoBufferAdjustment
+    {
+        get => _enableRuntimeAutoBufferAdjustment;
+        set
+        {
+            if (SetProperty(ref _enableRuntimeAutoBufferAdjustment, value))
+            {
+                _audioService.EnableRuntimeAutoBufferAdjustment = value;
+                SaveAppSettings();
+            }
+        }
+    }
+
     public bool EnableExclusiveModeByDefault
     {
         get => _enableExclusiveModeByDefault;
@@ -377,39 +397,68 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public string PlaybackButtonText => _isRunning ? "Остановить повторитель" : "Запустить повторитель";
     public string EngineStatusColor => _isRunning ? "#10B981" : "#71717A";
 
+    public bool IsGlobalAutoBuffer
+    {
+        get => _isGlobalAutoBuffer;
+        set
+        {
+            if (SetProperty(ref _isGlobalAutoBuffer, value))
+            {
+                SyncGlobalBufferOptionInternal();
+                ApplyGlobalBufferToNodes(recordUndo: !_isRestoringHistory);
+                SaveAppSettings();
+            }
+        }
+    }
+
+    public BufferOptionItem SelectedGlobalBufferOption
+    {
+        get => _selectedGlobalBufferOption;
+        set
+        {
+            if (_isSyncingGlobalBufferOption || value == null)
+                return;
+
+            if (SetProperty(ref _selectedGlobalBufferOption, value))
+            {
+                if (value.Mode == NodeBufferMode.Auto)
+                {
+                    _isGlobalAutoBuffer = true;
+                    OnPropertyChanged(nameof(IsGlobalAutoBuffer));
+                }
+                else if (value.FrameSize.HasValue)
+                {
+                    _isGlobalAutoBuffer = false;
+                    _masterBufferFrameSize = Math.Clamp(value.FrameSize.Value, 16, 4096);
+                    OnPropertyChanged(nameof(IsGlobalAutoBuffer));
+                    OnPropertyChanged(nameof(MasterBufferFrameSize));
+                }
+
+                ApplyGlobalBufferToNodes(recordUndo: !_isRestoringHistory);
+                SaveAppSettings();
+            }
+        }
+    }
+
     public int MasterBufferFrameSize
     {
         get => _masterBufferFrameSize;
         set
         {
             int clamped = Math.Clamp(value, 16, 4096);
-            if (SetProperty(ref _masterBufferFrameSize, clamped))
+            bool autoChanged = _isGlobalAutoBuffer;
+            _isGlobalAutoBuffer = false;
+            if (SetProperty(ref _masterBufferFrameSize, clamped) || autoChanged)
             {
-                _isSyncing = true;
-                try
-                {
-                    foreach (var n in Nodes)
-                    {
-                        n.BufferFrameSize = clamped;
-                        PushNodeViewModelToStore(n, notify: false);
-                    }
-                    _stateStore.RecalculateGraphState();
-                }
-                finally
-                {
-                    _isSyncing = false;
-                }
-                SyncProjectionsFromStore();
-                UpdateLatencyDisplay();
-                ApplyGraphToEngine();
-                if (!_isRestoringHistory)
-                {
-                    RecordUndoCheckpoint("Изменение размера буфера");
-                }
+                if (autoChanged) OnPropertyChanged(nameof(IsGlobalAutoBuffer));
+                SyncGlobalBufferOptionInternal();
+                ApplyGlobalBufferToNodes(recordUndo: !_isRestoringHistory);
                 SaveAppSettings();
             }
         }
     }
+
+    public bool HasAnyAutoAdjustedNode => Nodes.Any(n => n.IsAutoBufferAdjusted);
 
     public double MeasuredLatencyMs
     {
@@ -417,12 +466,28 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref _measuredLatencyMs, value);
     }
 
-    public string LatencyDisplay => $"{_measuredLatencyMs:0.0} мс ({_masterBufferFrameSize} сэмплов)";
+    public string LatencyDisplay
+    {
+        get
+        {
+            int activeFrames = GetMasterDisplayBufferFrames();
+            double latencyMs = _sampleRate > 0 ? ((double)activeFrames / _sampleRate * 1000.0) : _measuredLatencyMs;
+            return _isGlobalAutoBuffer
+                ? $"Авто: {latencyMs:0.0} мс ({activeFrames} сэмплов)"
+                : $"{latencyMs:0.0} мс ({activeFrames} сэмплов)";
+        }
+    }
 
     public int SampleRate
     {
         get => _sampleRate;
-        private set => SetProperty(ref _sampleRate, value);
+        private set
+        {
+            if (SetProperty(ref _sampleRate, value))
+            {
+                OnPropertyChanged(nameof(LatencyDisplay));
+            }
+        }
     }
 
     public long Underruns
@@ -690,6 +755,106 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         };
         _meterTimer.Tick += OnMeterTick;
         _meterTimer.Start();
+    }
+
+    private void SyncGlobalBufferOptionInternal()
+    {
+        _isSyncingGlobalBufferOption = true;
+        try
+        {
+            var opt = BufferOptionItem.ForGlobal(_isGlobalAutoBuffer, _masterBufferFrameSize);
+            if (!Equals(_selectedGlobalBufferOption, opt))
+            {
+                _selectedGlobalBufferOption = opt;
+                OnPropertyChanged(nameof(SelectedGlobalBufferOption));
+            }
+        }
+        finally
+        {
+            _isSyncingGlobalBufferOption = false;
+        }
+    }
+
+    private int GetMasterDisplayBufferFrames()
+    {
+        var masterId = _audioService.MasterClockNodeId;
+        NodeViewModel? masterNode = !string.IsNullOrWhiteSpace(masterId)
+            ? Nodes.FirstOrDefault(n => string.Equals(n.Id, masterId, StringComparison.OrdinalIgnoreCase))
+            : null;
+        masterNode ??= Nodes.FirstOrDefault(n => n.IsOutputDevice && !n.IsMuted)
+                       ?? Nodes.FirstOrDefault(n => n.IsOutputDevice);
+
+        if (masterNode != null)
+        {
+            return masterNode.DisplayBufferFrames;
+        }
+
+        return _isGlobalAutoBuffer
+            ? AutoBufferPolicy.ResolveInitialAutoBuffer(_sampleRate, null, _enableExclusiveModeByDefault)
+            : _masterBufferFrameSize;
+    }
+
+    public int ResolveEffectiveNodeBufferFrames(NodeViewModel node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+
+        if (!node.IsDeviceNode)
+        {
+            return GetMasterDisplayBufferFrames();
+        }
+
+        return node.BufferMode switch
+        {
+            NodeBufferMode.Manual => Math.Clamp(node.ManualBufferFrameSize > 0 ? node.ManualBufferFrameSize : node.BufferFrameSize, 16, 8192),
+            NodeBufferMode.Auto => node.ResolveAutoInitialBufferFrames(),
+            _ => _isGlobalAutoBuffer
+                ? node.ResolveAutoInitialBufferFrames()
+                : _masterBufferFrameSize
+        };
+    }
+
+    private void ApplyGlobalBufferToNodes(bool recordUndo)
+    {
+        _isSyncing = true;
+        try
+        {
+            foreach (var n in Nodes)
+            {
+                if (!n.IsDeviceNode)
+                {
+                    n.ApplyResolvedBufferFromContext(_masterBufferFrameSize, _isGlobalAutoBuffer);
+                    continue;
+                }
+
+                if (n.BufferMode == NodeBufferMode.Global)
+                {
+                    n.ClearAutoBufferAdjustment();
+                    int resolved = ResolveEffectiveNodeBufferFrames(n);
+                    n.ApplyResolvedBufferFromContext(resolved, _isGlobalAutoBuffer);
+                    PushNodeViewModelToStore(n, notify: false);
+                }
+                else
+                {
+                    // Preserve Manual and Auto per-node buffer settings!
+                    n.ApplyResolvedBufferFromContext(n.BufferFrameSize, _isGlobalAutoBuffer);
+                }
+            }
+            _stateStore.RecalculateGraphState();
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        SyncProjectionsFromStore();
+        UpdateLatencyDisplay();
+        ApplyGraphToEngine();
+        OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+
+        if (recordUndo)
+        {
+            RecordUndoCheckpoint(_isGlobalAutoBuffer ? "Общий буфер: Авто" : $"Общий буфер: {_masterBufferFrameSize}");
+        }
     }
 
     public void EnterBackgroundMode()

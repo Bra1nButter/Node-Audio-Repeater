@@ -16,6 +16,7 @@ public sealed record AudioDeviceInfo
     public AudioDeviceFlow Flow { get; init; }
     public AudioFormat DefaultFormat { get; init; }
     public bool SupportsExclusive { get; init; }
+    public AudioDevicePeriodCapabilities? PeriodCapabilities { get; init; }
 
     public AudioFormat Format => DefaultFormat;
     public bool IsCapture => Flow == AudioDeviceFlow.Capture;
