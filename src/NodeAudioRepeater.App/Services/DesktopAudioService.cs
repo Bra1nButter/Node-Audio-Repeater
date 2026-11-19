@@ -100,8 +100,20 @@ public sealed class DesktopAudioService : IDisposable
 
     public int GetNodeActualPeriodFrames(string nodeId) => _engine.GetNodeActualPeriodFrames(nodeId);
 
-    public bool TryEscalateNodeJitterMarginMs(string nodeId, int extraMs) =>
+    public bool TrySetNodeJitterMarginMs(string nodeId, int extraMs) =>
         _engine.ActivePlan?.TryEscalateNodeJitterMarginMs(nodeId, extraMs) ?? false;
+
+    public bool TryEscalateNodeJitterMarginMs(string nodeId, int extraMs) =>
+        TrySetNodeJitterMarginMs(nodeId, extraMs);
+
+    public void SeedNodeAutoBufferState(string nodeId, int baselineFrames, int learnedFrames, int learnedExtraCushionMs, DateTimeOffset now)
+    {
+        _autoBufferSupervisor.SeedLearnedState(nodeId, baselineFrames, learnedFrames, learnedExtraCushionMs, now);
+        if (learnedExtraCushionMs > 0)
+        {
+            TrySetNodeJitterMarginMs(nodeId, learnedExtraCushionMs);
+        }
+    }
 
     public bool ReconfigureNodeBuffer(string nodeId, int newBufferFrameSize) =>
         _engine.ReconfigureNodeBuffer(nodeId, newBufferFrameSize);

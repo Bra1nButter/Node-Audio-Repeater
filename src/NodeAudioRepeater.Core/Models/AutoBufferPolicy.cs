@@ -12,7 +12,9 @@ public static class AutoBufferPolicy
 
     /// <summary>
     /// Computes the optimal starting hardware buffer size for a device node before streaming begins.
-    /// Targets ~2.67..3.0 ms aligned to hardware FundamentalPeriodInFrames (or DefaultPeriod for legacy Shared).
+    /// - Shared Mode: targets ~5.3 ms aligned to hardware FundamentalPeriodInFrames (256@48k, 512@96k, 576@VAC MS=3, 1024@192k),
+    ///   or exact DefaultPeriodFrames for legacy Shared Mode endpoints (e.g. 480@48k Voicemod, 960@96k VAC).
+    /// - Exclusive Mode: targets ~2.7 ms (bypasses Windows Shared mixer overhead).
     /// </summary>
     public static int ResolveInitialAutoBuffer(
         int sampleRate,
@@ -20,11 +22,18 @@ public static class AutoBufferPolicy
         bool exclusiveMode)
     {
         int safeRate = Math.Clamp(sampleRate > 0 ? sampleRate : 48000, 8000, 384000);
-        int targetFrames = Math.Max(64, (int)Math.Ceiling(safeRate * 0.00265)); // ~2.65 ms (128@48k, 256@96k, 512@192k)
 
-        if (exclusiveMode || capabilities == null)
+        if (exclusiveMode)
         {
-            return SnapUpToStandardSize(targetFrames);
+            int exclusiveTarget = Math.Max(64, (int)Math.Ceiling(safeRate * 0.00265));
+            return SnapUpToStandardSize(exclusiveTarget);
+        }
+
+        int sharedTarget = Math.Max(128, (int)Math.Ceiling(safeRate * 0.0053)); // ~5.3 ms
+
+        if (capabilities == null)
+        {
+            return SnapUpToStandardSize(sharedTarget);
         }
 
         if (!capabilities.SupportsAudioClient3)
@@ -39,7 +48,7 @@ public static class AutoBufferPolicy
         int maxP = Math.Max(minP, capabilities.MaxPeriodFrames);
         int fund = Math.Max(1, capabilities.FundamentalPeriodFrames);
 
-        int candidate = Math.Clamp(targetFrames, minP, maxP);
+        int candidate = Math.Clamp(sharedTarget, minP, maxP);
         int rem = candidate % fund;
         if (rem != 0)
         {
@@ -53,7 +62,7 @@ public static class AutoBufferPolicy
 
     /// <summary>
     /// Computes the next larger safe buffer size rung when runtime AutoBufferSupervisor detects persistent glitches.
-    /// Returns <paramref name="currentFrames"/> unchanged if already at or above <see cref="MaxAutoBufferFrames"/>.
+    /// Always advances monotonically strictly above <paramref name="currentFrames"/> up to <see cref="MaxAutoBufferFrames"/>.
     /// </summary>
     public static int GetNextEscalationBufferSize(
         int currentFrames,

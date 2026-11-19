@@ -17,7 +17,7 @@ public enum NodeAlertState
 /// <summary>
 /// ViewModel projecting a single AudioNode from the Central State Store onto the Canvas and Table views.
 /// Supports dynamic X+1 pins, up to 400% gain on repeaters, and per-node buffer policies (Global / Auto / Manual 64..2048)
-/// with live runtime highlight when AutoBufferSupervisor adjusts the node during playback.
+/// with live runtime highlight when AutoBufferSupervisor adjusts or relaxes the node.
 /// </summary>
 public sealed partial class NodeViewModel : ViewModelBase
 {
@@ -221,6 +221,7 @@ public sealed partial class NodeViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(LatencyMsText));
                 OnPropertyChanged(nameof(FormatSummaryText));
+                OnPropertyChanged(nameof(CompactFormatSummaryText));
                 if (!_isUpdatingFromStore)
                     OnChanged?.Invoke();
             }
@@ -237,6 +238,7 @@ public sealed partial class NodeViewModel : ViewModelBase
             if (SetProperty(ref _bitDepth, valid))
             {
                 OnPropertyChanged(nameof(FormatSummaryText));
+                OnPropertyChanged(nameof(CompactFormatSummaryText));
                 if (!_isUpdatingFromStore)
                     OnChanged?.Invoke();
             }
@@ -254,6 +256,7 @@ public sealed partial class NodeViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(ChannelsText));
                 OnPropertyChanged(nameof(FormatSummaryText));
+                OnPropertyChanged(nameof(CompactFormatSummaryText));
                 if (!_isUpdatingFromStore)
                     OnChanged?.Invoke();
             }
@@ -270,6 +273,8 @@ public sealed partial class NodeViewModel : ViewModelBase
     };
 
     public string FormatSummaryText => $"{_sampleRate} Гц | {_bitDepth} бит | {ChannelsText}";
+
+    public string CompactFormatSummaryText => $"{_sampleRate / 1000.0:0.#}кГц • {_bitDepth}б • {_channels}ch";
 
     public NodeBufferMode BufferMode
     {
@@ -351,10 +356,6 @@ public sealed partial class NodeViewModel : ViewModelBase
     public bool IsEffectiveAutoBuffer =>
         IsDeviceNode && (_bufferMode == NodeBufferMode.Auto || (_bufferMode == NodeBufferMode.Global && _isGlobalAutoBufferActive));
 
-    /// <summary>
-    /// True when AutoBufferSupervisor escalated this node's cushion or hardware buffer during runtime.
-    /// Drives amber highlight styling on both the node card and table buffer ComboBox.
-    /// </summary>
     public bool IsAutoBufferAdjusted
     {
         get => _isAutoBufferAdjusted;
@@ -378,7 +379,7 @@ public sealed partial class NodeViewModel : ViewModelBase
                 return _autoBufferAdjustmentTooltip;
 
             if (IsEffectiveAutoBuffer)
-                return $"Автоподбор буфера активен (текущий: {DisplayBufferFrames} сэмплов). При частых XRun буфер будет автоматически увеличен с подсветкой.";
+                return $"Автоподбор буфера активен (текущий: {DisplayBufferFrames} сэмплов). При сбоях буфер/подушка подстраиваются автоматически; при стабильной работе подушка плавно уменьшается обратно.";
 
             return _bufferMode == NodeBufferMode.Global
                 ? $"Наследует общий буфер верхней панели ({DisplayBufferFrames} сэмплов)."
@@ -401,7 +402,7 @@ public sealed partial class NodeViewModel : ViewModelBase
         }
     }
 
-    public int DisplayBufferFrames => _activeHardwareBufferFrames > 0 ? _activeHardwareBufferFrames : _bufferFrameSize;
+    public int DisplayBufferFrames => _activeHardwareBufferFrames > 0 ? Math.Max(_activeHardwareBufferFrames, _bufferFrameSize) : _bufferFrameSize;
 
     public int BufferFrameSize
     {
@@ -458,12 +459,12 @@ public sealed partial class NodeViewModel : ViewModelBase
             if (_isAutoBufferAdjusted)
             {
                 string cushionSuffix = _autoAdjustedExtraCushionMs > 0 ? $" (+{_autoAdjustedExtraCushionMs}мс)" : string.Empty;
-                return $"Авто ↑{frames}f • {ms:0.0} мс{cushionSuffix}";
+                return $"Авто ↑{frames}f • {ms:0.0}мс{cushionSuffix}";
             }
 
             if (IsEffectiveAutoBuffer)
             {
-                return $"Авто {frames}f • {ms:0.0} мс";
+                return $"Авто {frames}f • {ms:0.0}мс";
             }
 
             return $"{frames}f • {ms:0.0} мс";
@@ -501,12 +502,14 @@ public sealed partial class NodeViewModel : ViewModelBase
             SetProperty(ref _sampleRate, closestRate, nameof(SampleRate));
             OnPropertyChanged(nameof(LatencyMsText));
             OnPropertyChanged(nameof(FormatSummaryText));
+            OnPropertyChanged(nameof(CompactFormatSummaryText));
         }
 
         if (!AvailableBitDepths.Contains(_bitDepth))
         {
             SetProperty(ref _bitDepth, 32, nameof(BitDepth));
             OnPropertyChanged(nameof(FormatSummaryText));
+            OnPropertyChanged(nameof(CompactFormatSummaryText));
         }
 
         if (!AvailableChannels.Contains(_channels))
@@ -515,6 +518,7 @@ public sealed partial class NodeViewModel : ViewModelBase
             SetProperty(ref _channels, closestCh, nameof(Channels));
             OnPropertyChanged(nameof(ChannelsText));
             OnPropertyChanged(nameof(FormatSummaryText));
+            OnPropertyChanged(nameof(CompactFormatSummaryText));
         }
     }
 
@@ -637,6 +641,18 @@ public sealed partial class NodeViewModel : ViewModelBase
         }
     }
 
+    public void ApplyAutoCushionRelaxed(int configuredFrames, int initialBaselineFrames, int extraCushionMs, string reason)
+    {
+        bool stillHardwareEscalated = configuredFrames > initialBaselineFrames;
+        if (extraCushionMs <= 0 && !stillHardwareEscalated)
+        {
+            ClearAutoBufferAdjustment();
+            return;
+        }
+
+        MarkAutoBufferAdjusted(configuredFrames, extraCushionMs, reason);
+    }
+
     public void ClearAutoBufferAdjustment()
     {
         _autoAdjustedExtraCushionMs = 0;
@@ -731,6 +747,7 @@ public sealed partial class NodeViewModel : ViewModelBase
             OnPropertyChanged(nameof(IsEffectiveAutoBuffer));
             OnPropertyChanged(nameof(LatencyMsText));
             OnPropertyChanged(nameof(BufferToolTipText));
+            OnPropertyChanged(nameof(CompactFormatSummaryText));
 
             ReconcilePins(InputPins, domainNode.InputPins, isInput: true, incomingLinks.Select(l => l.TargetPortId));
             ReconcilePins(OutputPins, domainNode.OutputPins, isInput: false, outgoingLinks.Select(l => l.SourcePortId));

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
+using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Models;
 
@@ -81,7 +82,7 @@ public sealed partial class MainViewModel
             {
                 if (node.IsEffectiveAutoBuffer && !node.IsAutoBufferAdjusted)
                 {
-                    int autoBuf = node.ResolveAutoInitialBufferFrames();
+                    int autoBuf = ResolveEffectiveNodeBufferFrames(node);
                     node.ApplyResolvedBufferFromContext(autoBuf, _isGlobalAutoBuffer);
                 }
 
@@ -171,10 +172,18 @@ public sealed partial class MainViewModel
         ArgumentNullException.ThrowIfNull(node);
         if (!node.IsDeviceNode) return;
 
+        if (!string.IsNullOrWhiteSpace(node.DeviceId) && _learnedAutoBuffers.Remove(node.DeviceId))
+        {
+            SaveAppSettings();
+        }
+
         node.ClearAutoBufferAdjustment();
         _audioService.ResetNodeAutoBufferTuning(node.Id);
 
-        int baseline = ResolveEffectiveNodeBufferFrames(node);
+        int baseline = node.IsEffectiveAutoBuffer
+            ? node.ResolveAutoInitialBufferFrames()
+            : ResolveEffectiveNodeBufferFrames(node);
+
         node.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
         PushNodeViewModelToStore(node, notify: false);
 
@@ -191,6 +200,60 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
         UpdateLatencyDisplay();
         StatusMessage = $"Авто-буфер узла '{node.Name}' сброшен к базовому ({baseline} сэмплов).";
+    }
+
+    public void ClearAllLearnedAutoBuffers()
+    {
+        _learnedAutoBuffers.Clear();
+        SaveAppSettings();
+
+        _isSyncing = true;
+        try
+        {
+            foreach (var n in Nodes)
+            {
+                if (n.IsDeviceNode && n.IsEffectiveAutoBuffer)
+                {
+                    n.ClearAutoBufferAdjustment();
+                    _audioService.ResetNodeAutoBufferTuning(n.Id);
+                    int baseline = n.ResolveAutoInitialBufferFrames();
+                    n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
+                    PushNodeViewModelToStore(n, notify: false);
+                }
+            }
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        ApplyGraphToEngine();
+        OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
+        UpdateLatencyDisplay();
+        StatusMessage = "Сохранённая калибровка авто-буферов сброшена к базовым значениям.";
+    }
+
+    private void PersistLearnedAutoBuffer(NodeViewModel node, int bufferFrames, int extraCushionMs)
+    {
+        if (!_persistAutoBufferAdjustments || string.IsNullOrWhiteSpace(node.DeviceId))
+            return;
+
+        int baseline = node.ResolveAutoInitialBufferFrames();
+        if (bufferFrames <= baseline && extraCushionMs <= 0)
+        {
+            if (_learnedAutoBuffers.Remove(node.DeviceId))
+            {
+                SaveAppSettings();
+            }
+            return;
+        }
+
+        _learnedAutoBuffers[node.DeviceId] = new LearnedAutoBufferEntry
+        {
+            BufferFrames = Math.Max(baseline, bufferFrames),
+            ExtraCushionMs = Math.Max(0, extraCushionMs)
+        };
+        SaveAppSettings();
     }
 
     private void SyncGainAndMuteToEngine()
@@ -252,20 +315,42 @@ public sealed partial class MainViewModel
             _audioService.ResetXrunCounters();
             _audioService.ResetAllAutoBufferTuning();
 
+            var restoredLearnedNodes = new List<(NodeViewModel Node, int Baseline, int LearnedFrames, int LearnedCushionMs)>();
+
             _isSyncing = true;
             try
             {
                 foreach (var n in Nodes)
                 {
                     n.ResetDiagnostics();
-                    n.ClearAutoBufferAdjustment();
                     n.ActiveHardwareBufferFrames = 0;
 
                     if (n.IsDeviceNode && n.IsEffectiveAutoBuffer)
                     {
                         int baseline = n.ResolveAutoInitialBufferFrames();
-                        n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
-                        PushNodeViewModelToStore(n, notify: false);
+                        if (_persistAutoBufferAdjustments &&
+                            !string.IsNullOrWhiteSpace(n.DeviceId) &&
+                            _learnedAutoBuffers.TryGetValue(n.DeviceId, out var learned) &&
+                            (learned.BufferFrames > baseline || learned.ExtraCushionMs > 0))
+                        {
+                            int targetFrames = Math.Max(baseline, learned.BufferFrames);
+                            n.MarkAutoBufferAdjusted(
+                                targetFrames,
+                                learned.ExtraCushionMs,
+                                $"Применена сохранённая авто-калибровка ({targetFrames} сэмплов{(learned.ExtraCushionMs > 0 ? $", +{learned.ExtraCushionMs} мс" : "")})");
+                            PushNodeViewModelToStore(n, notify: false);
+                            restoredLearnedNodes.Add((n, baseline, targetFrames, learned.ExtraCushionMs));
+                        }
+                        else
+                        {
+                            n.ClearAutoBufferAdjustment();
+                            n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
+                            PushNodeViewModelToStore(n, notify: false);
+                        }
+                    }
+                    else
+                    {
+                        n.ClearAutoBufferAdjustment();
                     }
                 }
             }
@@ -277,6 +362,12 @@ public sealed partial class MainViewModel
             ApplyGraphToEngine();
             _audioService.Start();
             IsRunning = true;
+
+            DateTimeOffset now = Clock();
+            foreach (var (node, baseline, learnedFrames, learnedCushionMs) in restoredLearnedNodes)
+            {
+                _audioService.SeedNodeAutoBufferState(node.Id, baseline, learnedFrames, learnedCushionMs, now);
+            }
 
             foreach (var n in Nodes)
             {
@@ -308,6 +399,12 @@ public sealed partial class MainViewModel
     {
         try
         {
+            if (_persistAutoBufferAdjustments)
+            {
+                CaptureCurrentAutoAdjustmentsToLearnedMap();
+                SaveAppSettings();
+            }
+
             _audioService.Stop();
             IsRunning = false;
             _audioService.ClearAllNodeErrors();
@@ -320,14 +417,21 @@ public sealed partial class MainViewModel
                 foreach (var n in Nodes)
                 {
                     n.ResetDiagnostics();
-                    n.ClearAutoBufferAdjustment();
                     n.ActiveHardwareBufferFrames = 0;
 
                     if (n.IsDeviceNode && n.IsEffectiveAutoBuffer)
                     {
-                        int baseline = n.ResolveAutoInitialBufferFrames();
-                        n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
-                        PushNodeViewModelToStore(n, notify: false);
+                        if (!_persistAutoBufferAdjustments)
+                        {
+                            n.ClearAutoBufferAdjustment();
+                            int baseline = n.ResolveAutoInitialBufferFrames();
+                            n.ApplyResolvedBufferFromContext(baseline, _isGlobalAutoBuffer);
+                            PushNodeViewModelToStore(n, notify: false);
+                        }
+                    }
+                    else
+                    {
+                        n.ClearAutoBufferAdjustment();
                     }
                 }
             }
@@ -381,7 +485,8 @@ public sealed partial class MainViewModel
         foreach (var n in Nodes)
         {
             var (nodeUnderruns, nodeOverruns) = _audioService.GetNodeXrunCounts(n.Id);
-            n.UpdateXrunState(nodeUnderruns, nodeOverruns, now);
+            long hwGlitches = n.IsDeviceNode ? _audioService.GetNodeHardwareGlitchCount(n.Id) : 0;
+            n.UpdateXrunState(nodeUnderruns, nodeOverruns, now, hwGlitches);
 
             if (n.IsDeviceNode)
             {
@@ -397,15 +502,16 @@ public sealed partial class MainViewModel
 
                 if (n.IsEffectiveAutoBuffer && _enableRuntimeAutoBufferAdjustment)
                 {
-                    long hwGlitches = _audioService.GetNodeHardwareGlitchCount(n.Id);
                     long totalGlitches = nodeUnderruns + nodeOverruns + hwGlitches;
                     bool isMaster = string.Equals(n.Id, masterId, StringComparison.OrdinalIgnoreCase);
 
+                    // IMPORTANT: Pass n.BufferFrameSize (configured buffer) rather than ActualPeriodFrames
+                    // so legacy Shared Mode devices reporting a fixed 10ms period never re-trigger Tier B in a loop.
                     var action = _audioService.AutoBufferSupervisor.EvaluateNode(
                         nodeId: n.Id,
                         isAutoMode: true,
                         isMasterOutput: isMaster,
-                        currentBufferFrames: n.DisplayBufferFrames,
+                        configuredBufferFrames: n.BufferFrameSize,
                         sampleRate: n.SampleRate,
                         capabilities: n.SelectedDevice?.PeriodCapabilities,
                         exclusiveMode: n.ExclusiveMode,
@@ -416,8 +522,17 @@ public sealed partial class MainViewModel
                     {
                         if (action.EscalatedCushion)
                         {
-                            _audioService.TryEscalateNodeJitterMarginMs(n.Id, action.ExtraCushionMs);
-                            n.MarkAutoBufferAdjusted(n.DisplayBufferFrames, action.ExtraCushionMs, action.Reason);
+                            _audioService.TrySetNodeJitterMarginMs(n.Id, action.ExtraCushionMs);
+                            n.MarkAutoBufferAdjusted(n.BufferFrameSize, action.ExtraCushionMs, action.Reason);
+                            PersistLearnedAutoBuffer(n, n.BufferFrameSize, action.ExtraCushionMs);
+                            StatusMessage = $"Авто-буфер [{n.Name}]: {action.Reason}.";
+                            anyAutoChanged = true;
+                        }
+                        else if (action.RelaxedCushion)
+                        {
+                            _audioService.TrySetNodeJitterMarginMs(n.Id, action.ExtraCushionMs);
+                            n.ApplyAutoCushionRelaxed(n.BufferFrameSize, action.InitialBufferFrames, action.ExtraCushionMs, action.Reason);
+                            PersistLearnedAutoBuffer(n, n.BufferFrameSize, action.ExtraCushionMs);
                             StatusMessage = $"Авто-буфер [{n.Name}]: {action.Reason}.";
                             anyAutoChanged = true;
                         }
@@ -426,6 +541,9 @@ public sealed partial class MainViewModel
                             if (_audioService.ReconfigureNodeBuffer(n.Id, action.NewBufferFrames))
                             {
                                 n.MarkAutoBufferAdjusted(action.NewBufferFrames, action.ExtraCushionMs, action.Reason);
+                                PushNodeViewModelToStore(n, notify: false);
+                                PersistLearnedAutoBuffer(n, action.NewBufferFrames, action.ExtraCushionMs);
+
                                 int newActual = _audioService.GetNodeActualPeriodFrames(n.Id);
                                 if (newActual > 0) n.ActiveHardwareBufferFrames = newActual;
                                 StatusMessage = $"Авто-буфер [{n.Name}]: {action.Reason}.";

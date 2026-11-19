@@ -19,8 +19,8 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
-/// Supports Global/Auto/Manual per-node buffers (64..2048), Variant-A runtime AutoBufferSupervisor with visual highlight,
-/// multi-profile management with configurable startup profile, 30-step Undo/Redo, and Background Tray Mode.
+/// Supports Global/Auto/Manual per-node buffers (64..2048), automatic zero-click cushion relaxation,
+/// optional persistence of learned Auto-mode adjustments, 30-step Undo/Redo, and Background Tray Mode.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -47,6 +47,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private readonly AppSettingsService _settingsService;
     private readonly ProfileLibraryService _profileLibrary;
     private readonly DispatcherTimer _meterTimer;
+    private readonly Dictionary<string, LearnedAutoBufferEntry> _learnedAutoBuffers = new(StringComparer.OrdinalIgnoreCase);
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
     private bool _isRunning;
@@ -54,6 +55,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private int _masterBufferFrameSize = 64;
     private bool _isGlobalAutoBuffer;
     private bool _enableRuntimeAutoBufferAdjustment = true;
+    private bool _persistAutoBufferAdjustments;
     private BufferOptionItem _selectedGlobalBufferOption = BufferOptionItem.ForGlobal(false, 64);
     private double _measuredLatencyMs = 1.33;
     private int _sampleRate = 48000;
@@ -111,6 +113,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public AudioRoutingStateStore StateStore => _stateStore;
     public UndoRedoService UndoRedo => _undoRedo;
     public ProfileLibraryService ProfileLibrary => _profileLibrary;
+    public IReadOnlyDictionary<string, LearnedAutoBufferEntry> LearnedAutoBuffers => _learnedAutoBuffers;
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<RouteRowViewModel> RouteRows { get; } = [];
@@ -352,6 +355,22 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public bool PersistAutoBufferAdjustments
+    {
+        get => _persistAutoBufferAdjustments;
+        set
+        {
+            if (SetProperty(ref _persistAutoBufferAdjustments, value))
+            {
+                if (value)
+                {
+                    CaptureCurrentAutoAdjustmentsToLearnedMap();
+                }
+                SaveAppSettings();
+            }
+        }
+    }
+
     public bool EnableExclusiveModeByDefault
     {
         get => _enableExclusiveModeByDefault;
@@ -565,6 +584,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public RelayCommand SaveSettingsCommand { get; }
     public RelayCommand ToggleMinimapCommand { get; }
     public RelayCommand ResetXrunCountersCommand { get; }
+    public RelayCommand ClearLearnedAutoBuffersCommand { get; }
     public RelayCommand MinimizeToTrayCommand { get; }
     public RelayCommand UndoCommand { get; }
     public RelayCommand RedoCommand { get; }
@@ -690,6 +710,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             Overruns = 0;
             StatusMessage = "Счетчики XRun и индикаторы клиппинга сброшены.";
         });
+        ClearLearnedAutoBuffersCommand = new RelayCommand(ClearAllLearnedAutoBuffers);
         MinimizeToTrayCommand = new RelayCommand(() => OnMinimizeToTrayRequested?.Invoke());
         UndoCommand = new RelayCommand(() => _ = Undo(), () => CanUndo);
         RedoCommand = new RelayCommand(() => _ = Redo(), () => CanRedo);
@@ -803,14 +824,42 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             return GetMasterDisplayBufferFrames();
         }
 
-        return node.BufferMode switch
+        if (node.BufferMode == NodeBufferMode.Manual)
         {
-            NodeBufferMode.Manual => Math.Clamp(node.ManualBufferFrameSize > 0 ? node.ManualBufferFrameSize : node.BufferFrameSize, 16, 8192),
-            NodeBufferMode.Auto => node.ResolveAutoInitialBufferFrames(),
-            _ => _isGlobalAutoBuffer
-                ? node.ResolveAutoInitialBufferFrames()
-                : _masterBufferFrameSize
-        };
+            return Math.Clamp(node.ManualBufferFrameSize > 0 ? node.ManualBufferFrameSize : node.BufferFrameSize, 16, 8192);
+        }
+
+        bool isAuto = node.BufferMode == NodeBufferMode.Auto || _isGlobalAutoBuffer;
+        if (!isAuto)
+        {
+            return _masterBufferFrameSize;
+        }
+
+        int baseline = node.ResolveAutoInitialBufferFrames();
+        if (_persistAutoBufferAdjustments &&
+            !string.IsNullOrWhiteSpace(node.DeviceId) &&
+            _learnedAutoBuffers.TryGetValue(node.DeviceId, out var learned) &&
+            learned.BufferFrames > baseline)
+        {
+            return Math.Clamp(learned.BufferFrames, baseline, AutoBufferPolicy.MaxAutoBufferFrames);
+        }
+
+        return baseline;
+    }
+
+    private void CaptureCurrentAutoAdjustmentsToLearnedMap()
+    {
+        foreach (var n in Nodes)
+        {
+            if (n.IsDeviceNode && n.IsEffectiveAutoBuffer && n.IsAutoBufferAdjusted && !string.IsNullOrWhiteSpace(n.DeviceId))
+            {
+                _learnedAutoBuffers[n.DeviceId] = new LearnedAutoBufferEntry
+                {
+                    BufferFrames = n.BufferFrameSize,
+                    ExtraCushionMs = n.AutoAdjustedExtraCushionMs
+                };
+            }
+        }
     }
 
     private void ApplyGlobalBufferToNodes(bool recordUndo)
@@ -835,7 +884,6 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
                 }
                 else
                 {
-                    // Preserve Manual and Auto per-node buffer settings!
                     n.ApplyResolvedBufferFromContext(n.BufferFrameSize, _isGlobalAutoBuffer);
                 }
             }

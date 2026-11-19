@@ -5,7 +5,8 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Pulls audio frames from an InputDeviceNode's SPSC ring buffer into an intermediate scratch buffer slot.
-/// Supports zero-click dynamic jitter cushion escalation (Tier A Auto-Buffer) and critically-damped PI micro-ASRC.
+/// Supports bidirectional zero-click jitter cushion adaptation (Tier A escalation & automatic relaxation)
+/// and critically-damped time-scaled PI micro-ASRC.
 /// </summary>
 public sealed class CaptureStep : IGraphExecutionStep
 {
@@ -77,18 +78,18 @@ public sealed class CaptureStep : IGraphExecutionStep
     }
 
     /// <summary>
-    /// Tier A zero-click Auto-Buffer escalation: smoothly expands the target ring-buffer jitter cushion
-    /// via micro-ASRC without restarting the hardware WASAPI stream.
+    /// Bidirectional zero-click Tier A cushion adjustment (supports both escalation and automatic relaxation).
+    /// Smoothly shifts target fill via micro-ASRC with zero clicks and zero stream restarts.
     /// </summary>
     public bool TrySetExtraJitterMarginMs(int extraMs)
     {
         int clampedMs = Math.Clamp(extraMs, 0, 20);
-        int targetFrames = (int)Math.Ceiling(_nodeSampleRate * (clampedMs / 1000.0));
+        int targetFrames = clampedMs == 0 ? 0 : (int)Math.Ceiling(_nodeSampleRate * (clampedMs / 1000.0));
         int maxAllowed = (_ringBuffer.Capacity / _channels) / 4;
         targetFrames = Math.Min(targetFrames, maxAllowed);
 
         int prev = Volatile.Read(ref _extraJitterMarginFrames);
-        if (targetFrames <= prev) return false;
+        if (targetFrames == prev) return false;
         Volatile.Write(ref _extraJitterMarginFrames, targetFrames);
         return true;
     }
@@ -231,7 +232,7 @@ public sealed class CaptureStep : IGraphExecutionStep
 
         bool wantsAsrc = EnableXrunProtection &&
                          EnableDriftCompensation &&
-                         (Math.Abs(_currentDriftRatio - 1.0) >= 1e-6 || _driftPhase >= 1e-6 || _asrcBufferedFrames > 4);
+                         (Math.Abs(_currentDriftRatio - 1.0) >= 1e-6 || _driftPhase >= 1e-6 || _asrcBufferedFrames > 4 || extraJitter > 0);
 
         bool useAsrcPath = wantsAsrc &&
                            (_asrcBufferedFrames > 4 || _ringBuffer.Count >= (frameCount + 4) * _channels);

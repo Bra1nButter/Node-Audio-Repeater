@@ -46,6 +46,8 @@ public sealed partial class WasapiStreamClient
                 if (waitResult == 1) break;
                 if (waitResult == WaitHandle.WaitTimeout) continue;
 
+                int packetsInWake = 0;
+
                 while (_isRunning)
                 {
                     int packetSize = captureClient.GetNextPacketSize();
@@ -62,8 +64,9 @@ public sealed partial class WasapiStreamClient
                     try
                     {
                         packetsSeen++;
-                        // Ignore initial packet discontinuity that Windows routinely flags immediately after Start()
-                        if (packetsSeen > 4 && (bufferFlags & AudioClientBufferFlags.DataDiscontinuity) != 0)
+                        packetsInWake++;
+
+                        if (packetsSeen > 8 && (bufferFlags & AudioClientBufferFlags.DataDiscontinuity) != 0)
                         {
                             Interlocked.Increment(ref _hardwareDiscontinuityCount);
                         }
@@ -136,6 +139,12 @@ public sealed partial class WasapiStreamClient
                         captureClient.ReleaseBuffer(numFramesRead);
                     }
                 }
+
+                // Severe OS capture stall (>= 3 packets queued in a single wakeup after warmup)
+                if (packetsSeen > 12 && packetsInWake >= 3)
+                {
+                    Interlocked.Increment(ref _hardwareDiscontinuityCount);
+                }
             }
         }
         catch (ObjectDisposedException)
@@ -191,6 +200,7 @@ public sealed partial class WasapiStreamClient
             if (audioClient == null) return;
             var renderClient = audioClient.AudioRenderClient;
             int totalBufferFrames = audioClient.BufferSize;
+            int periodFrames = Math.Max(16, audioClient.ActualPeriodFrames);
             int hwChannels = _hardwareFormat.Channels;
             int streamChannels = _streamFormat.Channels;
             bool isExclusive = audioClient.IsExclusive;
@@ -238,10 +248,17 @@ public sealed partial class WasapiStreamClient
                     int padding = audioClient.CurrentPadding;
                     framesToWrite = totalBufferFrames - padding;
 
-                    // In Shared Mode, padding == 0 after warmup means the hardware endpoint buffer starved completely.
-                    if (renderTicks > 6 && totalBufferFrames > audioClient.ActualPeriodFrames && padding == 0)
+                    // Detect both complete hardware buffer starvation (padding == 0)
+                    // and severe late wakeups (render thread missed >= 0.5 period) after warmup.
+                    if (renderTicks > 10 && totalBufferFrames > periodFrames)
                     {
-                        Interlocked.Increment(ref _hardwareDiscontinuityCount);
+                        bool fullyStarved = padding == 0;
+                        bool severelyLate = totalBufferFrames >= periodFrames * 2 &&
+                                            framesToWrite > periodFrames + Math.Max(periodFrames / 2, 64);
+                        if (fullyStarved || severelyLate)
+                        {
+                            Interlocked.Increment(ref _hardwareDiscontinuityCount);
+                        }
                     }
                 }
 

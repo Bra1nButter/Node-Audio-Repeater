@@ -17,6 +17,7 @@ public sealed partial class NodeViewModel
     private bool _hasXrunWarning;
     private long _nodeUnderruns;
     private long _nodeOverruns;
+    private long _nodeHardwareGlitches;
     private long _lastObservedTotalXruns;
 
     public float PeakLevel
@@ -28,10 +29,6 @@ public sealed partial class NodeViewModel
     public float PeakHoldLevel => _peakHoldLevel;
     public DateTimeOffset? PeakHoldTimestamp => _peakHoldTimestamp;
 
-    /// <summary>
-    /// Sticky clipping flag (lights up when PeakLevel >= 1.0f / 0 dBFS).
-    /// Remains true until counters are reset, or the node/engine is restarted.
-    /// </summary>
     public bool IsClipping
     {
         get => _isClipping;
@@ -48,7 +45,7 @@ public sealed partial class NodeViewModel
     public double PeakLevelWidthPercent => DecibelsToNormalizedMeterRatio(PeakDecibels) * 100.0;
 
     public double PeakHoldOffset => Math.Clamp((DecibelsToNormalizedMeterRatio(PeakHoldDecibels) * PeakMeterTrackWidth) - 1.5, 0.0, PeakMeterTrackWidth - 2.0);
-    public bool ShowPeakHoldMarker => _peakHoldLevel > 0.003981f; // > -48 dB
+    public bool ShowPeakHoldMarker => _peakHoldLevel > 0.003981f;
 
     public void UpdatePeakLevel(float rawLevel, DateTimeOffset now)
     {
@@ -150,6 +147,7 @@ public sealed partial class NodeViewModel
     public bool HasXrunWarning => _hasXrunWarning;
     public long NodeUnderruns => _nodeUnderruns;
     public long NodeOverruns => _nodeOverruns;
+    public long NodeHardwareGlitches => _nodeHardwareGlitches;
     public DateTimeOffset? LastXrunTimestamp { get; private set; }
 
     public NodeAlertState AlertState => _hasError
@@ -165,14 +163,13 @@ public sealed partial class NodeViewModel
             if (_hasError)
                 return _errorMessage ?? "Ошибка аудиоузла";
             if (_hasXrunWarning)
-                return $"XRun: опуст. {_nodeUnderruns} / переполн. {_nodeOverruns}";
+                return _nodeHardwareGlitches > 0
+                    ? $"XRun: опуст. {_nodeUnderruns} / переполн. {_nodeOverruns} / HW {_nodeHardwareGlitches}"
+                    : $"XRun: опуст. {_nodeUnderruns} / переполн. {_nodeOverruns}";
             return null;
         }
     }
 
-    /// <summary>
-    /// Always-visible fixed-height status text so the node card height never jumps when XRuns occur.
-    /// </summary>
     public string StatusBannerText
     {
         get
@@ -180,8 +177,12 @@ public sealed partial class NodeViewModel
             if (_hasError)
                 return $"✖ {_errorMessage ?? "Ошибка аудиоузла"}";
             if (_hasXrunWarning)
-                return $"⚠ XRun: опуст. {_nodeUnderruns} | переполн. {_nodeOverruns}";
-            return $"Опуст.: {_nodeUnderruns}  |  Переполн.: {_nodeOverruns}";
+                return _nodeHardwareGlitches > 0
+                    ? $"⚠ Опуст.: {_nodeUnderruns} | Переп.: {_nodeOverruns} | HW: {_nodeHardwareGlitches}"
+                    : $"⚠ XRun: опуст. {_nodeUnderruns} | переполн. {_nodeOverruns}";
+            return _nodeHardwareGlitches > 0
+                ? $"Опуст.: {_nodeUnderruns} | Переп.: {_nodeOverruns} | HW: {_nodeHardwareGlitches}"
+                : $"Опуст.: {_nodeUnderruns}  |  Переполн.: {_nodeOverruns}";
         }
     }
 
@@ -211,14 +212,16 @@ public sealed partial class NodeViewModel
         }
     }
 
-    public void UpdateXrunState(long underruns, long overruns, DateTimeOffset now)
+    public void UpdateXrunState(long underruns, long overruns, DateTimeOffset now, long hardwareGlitches = 0)
     {
         long safeUnderruns = Math.Max(0, underruns);
         long safeOverruns = Math.Max(0, overruns);
-        long total = safeUnderruns + safeOverruns;
+        long safeHw = Math.Max(0, hardwareGlitches);
+        long total = safeUnderruns + safeOverruns + safeHw;
 
         bool uChanged = SetProperty(ref _nodeUnderruns, safeUnderruns, nameof(NodeUnderruns));
         bool oChanged = SetProperty(ref _nodeOverruns, safeOverruns, nameof(NodeOverruns));
+        bool hChanged = SetProperty(ref _nodeHardwareGlitches, safeHw, nameof(NodeHardwareGlitches));
 
         if (total > _lastObservedTotalXruns)
         {
@@ -250,7 +253,7 @@ public sealed partial class NodeViewModel
             }
         }
 
-        if (uChanged || oChanged)
+        if (uChanged || oChanged || hChanged)
         {
             OnPropertyChanged(nameof(StatusBannerText));
         }
@@ -274,6 +277,7 @@ public sealed partial class NodeViewModel
         _lastObservedTotalXruns = 0;
         SetProperty(ref _nodeUnderruns, 0, nameof(NodeUnderruns));
         SetProperty(ref _nodeOverruns, 0, nameof(NodeOverruns));
+        SetProperty(ref _nodeHardwareGlitches, 0, nameof(NodeHardwareGlitches));
         ResetPeakAndClip();
         ClearXrunWarning();
         ClearError();

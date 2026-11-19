@@ -6,7 +6,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 /// <summary>
 /// Zero-allocation render-side clock-domain adapter for multi-output routing graphs.
 /// Supports bit-exact master playback, secondary micro-ASRC clock-drift tracking,
-/// and Tier A zero-click dynamic jitter cushion escalation.
+/// and bidirectional zero-click jitter cushion adaptation (escalation & automatic relaxation).
 /// </summary>
 public sealed class RenderOutputClockAdapter
 {
@@ -76,12 +76,12 @@ public sealed class RenderOutputClockAdapter
     public bool TrySetExtraJitterMarginMs(int extraMs)
     {
         int clampedMs = Math.Clamp(extraMs, 0, 20);
-        int targetFrames = (int)Math.Ceiling(_nodeSampleRate * (clampedMs / 1000.0));
+        int targetFrames = clampedMs == 0 ? 0 : (int)Math.Ceiling(_nodeSampleRate * (clampedMs / 1000.0));
         int maxAllowed = (_ringBuffer.Capacity / _channels) / 4;
         targetFrames = Math.Min(targetFrames, maxAllowed);
 
         int prev = Volatile.Read(ref _extraJitterMarginFrames);
-        if (targetFrames <= prev) return false;
+        if (targetFrames == prev) return false;
         Volatile.Write(ref _extraJitterMarginFrames, targetFrames);
         return true;
     }
@@ -154,7 +154,8 @@ public sealed class RenderOutputClockAdapter
             Math.Max(Volatile.Read(ref _hardwarePeriodFrames), Volatile.Read(ref _observedRenderPeriodFrames)),
             frameCount);
         int scaledMasterPeriod = Math.Max(16, (int)Math.Ceiling(Math.Max(masterPeriodFrames, 16) * ((double)_nodeSampleRate / _masterSampleRate)));
-        int jitterFrames = Math.Max(64, (int)Math.Ceiling(_nodeSampleRate * 0.002)) + Volatile.Read(ref _extraJitterMarginFrames);
+        int extraJitter = Volatile.Read(ref _extraJitterMarginFrames);
+        int jitterFrames = Math.Max(64, (int)Math.Ceiling(_nodeSampleRate * 0.002)) + extraJitter;
 
         if (enableXrunProtection && _isStartupPriming && isLive)
         {
@@ -236,7 +237,7 @@ public sealed class RenderOutputClockAdapter
 
         bool wantsAsrc = enableXrunProtection &&
                          EnableDriftCompensation &&
-                         (Math.Abs(_currentDriftRatio - 1.0) >= 1e-6 || _driftPhase >= 1e-6 || _asrcBufferedFrames > 4);
+                         (Math.Abs(_currentDriftRatio - 1.0) >= 1e-6 || _driftPhase >= 1e-6 || _asrcBufferedFrames > 4 || extraJitter > 0);
 
         bool useAsrcPath = wantsAsrc &&
                            (_asrcBufferedFrames > 4 || _ringBuffer.Count >= (frameCount + 4) * _channels);

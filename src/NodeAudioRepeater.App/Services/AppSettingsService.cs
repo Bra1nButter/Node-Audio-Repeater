@@ -1,10 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
 
 namespace NodeAudioRepeater.App.Services;
+
+public sealed class LearnedAutoBufferEntry
+{
+    public int BufferFrames { get; set; }
+    public int ExtraCushionMs { get; set; }
+}
 
 public sealed class AppSettingsModel
 {
@@ -15,6 +22,8 @@ public sealed class AppSettingsModel
     public int DefaultBufferFrameSize { get; set; } = 64;
     public bool GlobalAutoBufferMode { get; set; }
     public bool EnableRuntimeAutoBufferAdjustment { get; set; } = true;
+    public bool PersistAutoBufferAdjustments { get; set; }
+    public Dictionary<string, LearnedAutoBufferEntry> LearnedAutoBuffers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool EnableXrunProtection { get; set; } = true;
     public bool EnableExclusiveModeByDefault { get; set; }
     public bool ShowMinimap { get; set; } = true;
@@ -57,6 +66,7 @@ public sealed class AppSettingsService
                 if (loaded != null)
                 {
                     model = loaded;
+                    model.LearnedAutoBuffers ??= new Dictionary<string, LearnedAutoBufferEntry>(StringComparer.OrdinalIgnoreCase);
                 }
             }
         }

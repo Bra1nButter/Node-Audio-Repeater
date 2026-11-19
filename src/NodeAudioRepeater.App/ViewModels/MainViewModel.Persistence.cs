@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NodeAudioRepeater.App.Services;
@@ -393,6 +394,22 @@ public sealed partial class MainViewModel
         _masterBufferFrameSize = Math.Clamp(s.DefaultBufferFrameSize > 0 ? s.DefaultBufferFrameSize : 64, 16, 4096);
         _isGlobalAutoBuffer = s.GlobalAutoBufferMode;
         _enableRuntimeAutoBufferAdjustment = s.EnableRuntimeAutoBufferAdjustment;
+        _persistAutoBufferAdjustments = s.PersistAutoBufferAdjustments;
+        _learnedAutoBuffers.Clear();
+        if (s.LearnedAutoBuffers != null)
+        {
+            foreach (var (devId, entry) in s.LearnedAutoBuffers)
+            {
+                if (!string.IsNullOrWhiteSpace(devId) && entry != null && entry.BufferFrames > 0)
+                {
+                    _learnedAutoBuffers[devId] = new LearnedAutoBufferEntry
+                    {
+                        BufferFrames = Math.Clamp(entry.BufferFrames, 32, AutoBufferPolicy.MaxAutoBufferFrames),
+                        ExtraCushionMs = Math.Clamp(entry.ExtraCushionMs, 0, 20)
+                    };
+                }
+            }
+        }
         _enableXrunProtection = s.EnableXrunProtection;
         _enableExclusiveModeByDefault = s.EnableExclusiveModeByDefault;
         _showMinimap = s.ShowMinimap;
@@ -406,6 +423,16 @@ public sealed partial class MainViewModel
 
     public void SaveAppSettings()
     {
+        var learnedCopy = new Dictionary<string, LearnedAutoBufferEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (devId, entry) in _learnedAutoBuffers)
+        {
+            learnedCopy[devId] = new LearnedAutoBufferEntry
+            {
+                BufferFrames = entry.BufferFrames,
+                ExtraCushionMs = entry.ExtraCushionMs
+            };
+        }
+
         var model = new AppSettingsModel
         {
             AutoStartWithWindows = _autoStartWithWindows,
@@ -415,6 +442,8 @@ public sealed partial class MainViewModel
             DefaultBufferFrameSize = _masterBufferFrameSize,
             GlobalAutoBufferMode = _isGlobalAutoBuffer,
             EnableRuntimeAutoBufferAdjustment = _enableRuntimeAutoBufferAdjustment,
+            PersistAutoBufferAdjustments = _persistAutoBufferAdjustments,
+            LearnedAutoBuffers = learnedCopy,
             EnableXrunProtection = _enableXrunProtection,
             EnableExclusiveModeByDefault = _enableExclusiveModeByDefault,
             ShowMinimap = _showMinimap,
@@ -574,6 +603,10 @@ public sealed partial class MainViewModel
                 {
                     var devInfo = AvailableCaptureDevices.FirstOrDefault(d => string.Equals(d.Id, inDev.DeviceId, StringComparison.OrdinalIgnoreCase));
                     int resolvedBuf = AutoBufferPolicy.ResolveInitialAutoBuffer(inDev.DeviceFormat.SampleRate, devInfo?.PeriodCapabilities, inDev.StreamConfig.ExclusiveMode);
+                    if (_persistAutoBufferAdjustments && _learnedAutoBuffers.TryGetValue(inDev.DeviceId, out var learned) && learned.BufferFrames > resolvedBuf)
+                    {
+                        resolvedBuf = learned.BufferFrames;
+                    }
                     inDev.StreamConfig = new AudioStreamConfig(resolvedBuf, inDev.StreamConfig.ExclusiveMode, inDev.DeviceFormat.SampleRate, inDev.DeviceFormat.BitDepth, inDev.DeviceFormat.Channels);
                 }
                 else if (inDev.BufferMode == NodeBufferMode.Global)
@@ -597,6 +630,10 @@ public sealed partial class MainViewModel
                 {
                     var devInfo = AvailableRenderDevices.FirstOrDefault(d => string.Equals(d.Id, outDev.DeviceId, StringComparison.OrdinalIgnoreCase));
                     int resolvedBuf = AutoBufferPolicy.ResolveInitialAutoBuffer(outDev.DeviceFormat.SampleRate, devInfo?.PeriodCapabilities, outDev.StreamConfig.ExclusiveMode);
+                    if (_persistAutoBufferAdjustments && _learnedAutoBuffers.TryGetValue(outDev.DeviceId, out var learned) && learned.BufferFrames > resolvedBuf)
+                    {
+                        resolvedBuf = learned.BufferFrames;
+                    }
                     outDev.StreamConfig = new AudioStreamConfig(resolvedBuf, outDev.StreamConfig.ExclusiveMode, outDev.DeviceFormat.SampleRate, outDev.DeviceFormat.BitDepth, outDev.DeviceFormat.Channels);
                 }
                 else if (outDev.BufferMode == NodeBufferMode.Global)
