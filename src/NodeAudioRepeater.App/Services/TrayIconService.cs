@@ -6,7 +6,8 @@ namespace NodeAudioRepeater.App.Services;
 
 /// <summary>
 /// Zero-allocation native Win32 System Tray (Notification Area) icon and context menu service.
-/// Uses Shell_NotifyIconW and user32 popup menus directly without pulling System.Windows.Forms into memory.
+/// Uses an independent hidden HwndSource and thread-safe Shell_NotifyIconW updates so the tray remains
+/// 100% responsive even in Headless Mode when MainWindow is completely unloaded.
 /// </summary>
 public sealed class TrayIconService : IDisposable
 {
@@ -37,7 +38,9 @@ public sealed class TrayIconService : IDisposable
     private const int CMD_RESET_XRUN = 1003;
     private const int CMD_EXIT = 1004;
 
+    private readonly object _notifyLock = new();
     private HwndSource? _hwndSource;
+    private IntPtr _hwnd;
     private IntPtr _hIcon;
     private bool _isAdded;
     private bool _disposed;
@@ -66,50 +69,66 @@ public sealed class TrayIconService : IDisposable
         };
 
         _hwndSource = new HwndSource(parameters);
+        _hwnd = _hwndSource.Handle;
         _hwndSource.AddHook(WndProc);
         _hIcon = CreateAppTrayIcon();
     }
 
     public void Show(string? tooltip = null)
     {
-        if (_disposed || _hwndSource == null) return;
+        lock (_notifyLock)
+        {
+            if (_disposed || _hwnd == IntPtr.Zero) return;
 
-        if (!string.IsNullOrWhiteSpace(tooltip))
-        {
-            _tooltipText = tooltip;
-        }
+            if (!string.IsNullOrWhiteSpace(tooltip))
+            {
+                _tooltipText = tooltip;
+            }
 
-        var data = CreateNotifyIconData();
-        if (!_isAdded)
-        {
-            _isAdded = Shell_NotifyIconW(NIM_ADD, ref data);
-        }
-        else
-        {
-            Shell_NotifyIconW(NIM_MODIFY, ref data);
+            var data = CreateNotifyIconData();
+            if (!_isAdded)
+            {
+                _isAdded = Shell_NotifyIconW(NIM_ADD, ref data);
+            }
+            else
+            {
+                Shell_NotifyIconW(NIM_MODIFY, ref data);
+            }
         }
     }
 
     public void UpdateTooltip(string tooltip)
     {
-        if (_disposed || _hwndSource == null || string.IsNullOrWhiteSpace(tooltip))
+        if (string.IsNullOrWhiteSpace(tooltip))
             return;
 
-        _tooltipText = tooltip;
-        if (_isAdded)
+        lock (_notifyLock)
         {
-            var data = CreateNotifyIconData();
-            Shell_NotifyIconW(NIM_MODIFY, ref data);
+            if (_disposed || _hwnd == IntPtr.Zero)
+                return;
+
+            if (string.Equals(_tooltipText, tooltip, StringComparison.Ordinal))
+                return;
+
+            _tooltipText = tooltip;
+            if (_isAdded)
+            {
+                var data = CreateNotifyIconData();
+                Shell_NotifyIconW(NIM_MODIFY, ref data);
+            }
         }
     }
 
     public void Hide()
     {
-        if (!_isAdded || _hwndSource == null) return;
+        lock (_notifyLock)
+        {
+            if (!_isAdded || _hwnd == IntPtr.Zero) return;
 
-        var data = CreateNotifyIconData();
-        Shell_NotifyIconW(NIM_DELETE, ref data);
-        _isAdded = false;
+            var data = CreateNotifyIconData();
+            Shell_NotifyIconW(NIM_DELETE, ref data);
+            _isAdded = false;
+        }
     }
 
     private NOTIFYICONDATAW CreateNotifyIconData()
@@ -118,7 +137,7 @@ public sealed class TrayIconService : IDisposable
         return new NOTIFYICONDATAW
         {
             cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
-            hWnd = _hwndSource?.Handle ?? IntPtr.Zero,
+            hWnd = _hwnd,
             uID = 1,
             uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage = WM_TRAYCALLBACK,
@@ -215,15 +234,15 @@ public sealed class TrayIconService : IDisposable
 
                 if (isWave)
                 {
-                    pixels[y * size + x] = 0xFF00D2FF; // Cyan emblem
+                    pixels[y * size + x] = 0xFF00D2FF;
                 }
                 else if (isBorder)
                 {
-                    pixels[y * size + x] = 0xFF10B981; // Emerald border
+                    pixels[y * size + x] = 0xFF10B981;
                 }
                 else
                 {
-                    pixels[y * size + x] = 0xFF14141A; // Dark background
+                    pixels[y * size + x] = 0xFF14141A;
                 }
             }
         }
@@ -248,8 +267,11 @@ public sealed class TrayIconService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_notifyLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
 
         try { Hide(); } catch { }
 
@@ -258,6 +280,8 @@ public sealed class TrayIconService : IDisposable
             try { DestroyIcon(_hIcon); } catch { }
             _hIcon = IntPtr.Zero;
         }
+
+        _hwnd = IntPtr.Zero;
 
         if (_hwndSource != null)
         {

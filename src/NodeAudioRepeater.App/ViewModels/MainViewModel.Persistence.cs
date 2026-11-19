@@ -391,6 +391,7 @@ public sealed partial class MainViewModel
         _autoStartEngineOnLaunch = s.AutoStartEngineOnLaunch;
         _startMinimized = s.StartMinimized;
         _minimizeToTrayOnClose = s.MinimizeToTrayOnClose;
+        _optimizeMemoryInTrayMode = s.OptimizeMemoryInTrayMode;
         _masterBufferFrameSize = Math.Clamp(s.DefaultBufferFrameSize > 0 ? s.DefaultBufferFrameSize : 64, 16, 4096);
         _isGlobalAutoBuffer = s.GlobalAutoBufferMode;
         _enableRuntimeAutoBufferAdjustment = s.EnableRuntimeAutoBufferAdjustment;
@@ -439,6 +440,7 @@ public sealed partial class MainViewModel
             AutoStartEngineOnLaunch = _autoStartEngineOnLaunch,
             StartMinimized = _startMinimized,
             MinimizeToTrayOnClose = _minimizeToTrayOnClose,
+            OptimizeMemoryInTrayMode = _optimizeMemoryInTrayMode,
             DefaultBufferFrameSize = _masterBufferFrameSize,
             GlobalAutoBufferMode = _isGlobalAutoBuffer,
             EnableRuntimeAutoBufferAdjustment = _enableRuntimeAutoBufferAdjustment,

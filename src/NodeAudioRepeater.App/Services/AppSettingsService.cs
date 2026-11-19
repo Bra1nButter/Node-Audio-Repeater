@@ -19,6 +19,7 @@ public sealed class AppSettingsModel
     public bool AutoStartEngineOnLaunch { get; set; }
     public bool StartMinimized { get; set; }
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool OptimizeMemoryInTrayMode { get; set; } = true;
     public int DefaultBufferFrameSize { get; set; } = 64;
     public bool GlobalAutoBufferMode { get; set; }
     public bool EnableRuntimeAutoBufferAdjustment { get; set; } = true;

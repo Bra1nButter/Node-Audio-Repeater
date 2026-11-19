@@ -387,6 +387,7 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
             UpdateLatencyDisplay();
             StatusMessage = $"Повторитель активен. Буфер: {LatencyDisplay}.";
+            PublishTrayTooltip();
         }
         catch (Exception ex)
         {
@@ -443,6 +444,11 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(HasAnyAutoAdjustedNode));
             UpdateLatencyDisplay();
             StatusMessage = "Повторитель остановлен.";
+            PublishTrayTooltip();
+            if (_isInBackgroundTrayMode && _optimizeMemoryInTrayMode)
+            {
+                MemoryOptimizer.OptimizeForBackgroundMode(isAudioEngineRunning: false, initialDelayMs: 150);
+            }
         }
         catch (Exception ex)
         {

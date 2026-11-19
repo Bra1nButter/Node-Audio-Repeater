@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Threading;
 using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Models;
@@ -47,6 +48,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private readonly AppSettingsService _settingsService;
     private readonly ProfileLibraryService _profileLibrary;
     private readonly DispatcherTimer _meterTimer;
+    private System.Threading.Timer? _backgroundTelemetryTimer;
+    private int _backgroundTickRunning;
     private readonly Dictionary<string, LearnedAutoBufferEntry> _learnedAutoBuffers = new(StringComparer.OrdinalIgnoreCase);
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
@@ -90,6 +93,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _autoStartEngineOnLaunch;
     private bool _startMinimized;
     private bool _minimizeToTrayOnClose = true;
+    private bool _optimizeMemoryInTrayMode = true;
     private bool _enableXrunProtection = true;
     private bool _enableExclusiveModeByDefault;
     private bool _autoCreateRepeaterOnDirectConnect = true;
@@ -109,6 +113,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
     public Action? OnMinimizeToTrayRequested { get; set; }
+    public Action<string>? OnTrayTooltipUpdated { get; set; }
 
     public AudioRoutingStateStore StateStore => _stateStore;
     public UndoRedoService UndoRedo => _undoRedo;
@@ -324,6 +329,16 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         set
         {
             if (SetProperty(ref _minimizeToTrayOnClose, value))
+                SaveAppSettings();
+        }
+    }
+
+    public bool OptimizeMemoryInTrayMode
+    {
+        get => _optimizeMemoryInTrayMode;
+        set
+        {
+            if (SetProperty(ref _optimizeMemoryInTrayMode, value))
                 SaveAppSettings();
         }
     }
@@ -905,13 +920,38 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public string BuildTrayTooltipText()
+    {
+        string state = _isRunning ? "Активен" : "Остановлен";
+        return $"Node Audio Repeater ({state}) | XRun: {_underruns} / {_overruns}";
+    }
+
+    public void PublishTrayTooltip()
+    {
+        OnTrayTooltipUpdated?.Invoke(BuildTrayTooltipText());
+    }
+
     public void EnterBackgroundMode()
     {
         if (_isInBackgroundTrayMode) return;
         IsInBackgroundTrayMode = true;
 
-        _meterTimer.Interval = TimeSpan.FromMilliseconds(500);
-        MemoryOptimizer.OptimizeForBackgroundMode(_isRunning);
+        // Stop WPF DispatcherTimer completely so PresentationFramework / UI Dispatcher stay asleep in tray.
+        _meterTimer.Stop();
+
+        var prevBg = Interlocked.Exchange(
+            ref _backgroundTelemetryTimer,
+            new System.Threading.Timer(OnBackgroundTelemetryTick, null, TimeSpan.FromMilliseconds(1000), TimeSpan.FromMilliseconds(1000)));
+        prevBg?.Dispose();
+
+        PublishTrayTooltip();
+
+        if (_optimizeMemoryInTrayMode)
+        {
+            MemoryOptimizer.OptimizeForBackgroundMode(
+                isAudioEngineRunning: _isRunning,
+                touchHotAudioPages: _audioService.TouchHotAudioPages);
+        }
     }
 
     public void ExitBackgroundMode()
@@ -919,14 +959,43 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (!_isInBackgroundTrayMode) return;
         IsInBackgroundTrayMode = false;
 
+        MemoryOptimizer.CancelPendingOptimization();
+
+        var bgTimer = Interlocked.Exchange(ref _backgroundTelemetryTimer, null);
+        bgTimer?.Dispose();
+
         _meterTimer.Interval = TimeSpan.FromMilliseconds(33);
+        _meterTimer.Start();
         UpdateNodeTelemetry();
+    }
+
+    private void OnBackgroundTelemetryTick(object? state)
+    {
+        if (_disposed || !_isInBackgroundTrayMode) return;
+        if (Interlocked.Exchange(ref _backgroundTickRunning, 1) != 0) return;
+
+        try
+        {
+            UpdateNodeTelemetry();
+            PublishTrayTooltip();
+        }
+        catch
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _backgroundTickRunning, 0);
+        }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+
+        MemoryOptimizer.CancelPendingOptimization();
+        var bgTimer = Interlocked.Exchange(ref _backgroundTelemetryTimer, null);
+        bgTimer?.Dispose();
 
         _meterTimer.Stop();
         _meterTimer.Tick -= OnMeterTick;

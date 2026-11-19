@@ -1515,6 +1515,11 @@
                                           Content="Сворачивать в системный трей (экономичный фоновый режим) при закрытии окна (✕)"
                                           IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}"
                                           Margin="0,0,0,8"/>
+                                <CheckBox x:Name="OptimizeMemoryInTrayCheckBox"
+                                          Content="Выгружать интерфейс в трее для максимальной экономии ОЗУ (~15–25 МБ)"
+                                          ToolTip="При сворачивании в трей выгружает графику WPF и очищает холодные страницы памяти без щелчков звука"
+                                          IsChecked="{Binding OptimizeMemoryInTrayMode, Mode=TwoWay}"
+                                          Margin="0,0,0,8"/>
                                 <CheckBox x:Name="AutoStartWindowsCheckBox"
                                           Content="Запускать автоматически вместе с Windows (Реестр CurrentVersion\Run)"
                                           IsChecked="{Binding AutoStartWithWindows, Mode=TwoWay}"

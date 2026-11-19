@@ -34,6 +34,21 @@ public partial class MainWindow
     private Point? _graphContextMenuCanvasPos;
     private Point? _wireContextMenuCanvasPos;
 
+    private void ResetCanvasInteractionState()
+    {
+        _draggedNode = null;
+        _pendingExclusiveSelectNode = null;
+        _draggedNodeStartPositions.Clear();
+        _hasMovedDraggedNodes = false;
+        _draggedPin = null;
+        _isPanning = false;
+        _isBoxSelecting = false;
+        _boxSelectInitialSelection.Clear();
+        _isMinimapDragging = false;
+        _graphContextMenuCanvasPos = null;
+        _wireContextMenuCanvasPos = null;
+    }
+
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (Keyboard.FocusedElement is TextBoxBase)
@@ -425,7 +440,7 @@ public partial class MainWindow
 
     private void SyncPendingCableVisualState()
     {
-        if (_viewModel.PendingConnectionSource == null)
+        if (_viewModel == null || _viewModel.PendingConnectionSource == null)
         {
             _draggedPin = null;
             if (PendingCablePath != null)

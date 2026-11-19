@@ -24,7 +24,8 @@ public struct SpscConsumerState
 
 /// <summary>
 /// Ultra-high-performance lock-free Single-Producer Single-Consumer (SPSC) circular ring buffer.
-/// Includes atomic overrun/underrun accounting, multi-channel frame alignment, and CAS-protected backlog discard.
+/// Includes atomic overrun/underrun accounting, multi-channel frame alignment, CAS-protected backlog discard,
+/// and zero-allocation hot-page pre-touching after background Working Set trimming.
 /// </summary>
 public sealed class LockFreeSpscRingBuffer<T> where T : struct
 {
@@ -35,6 +36,7 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
 
     private SpscProducerState _producer;
     private SpscConsumerState _consumer;
+    private volatile int _pageTouchSink;
 
     public int Capacity => _capacity;
     public int Alignment => _alignment;
@@ -71,6 +73,28 @@ public sealed class LockFreeSpscRingBuffer<T> where T : struct
         _buffer = new T[_capacity];
         _producer = default;
         _consumer = default;
+    }
+
+    /// <summary>
+    /// Reads one byte per 4 KB OS page across the backing buffer on a background thread so hot audio pages
+    /// remain resident in the physical Working Set without causing page faults on real-time WASAPI threads.
+    /// </summary>
+    public int TouchHotPages()
+    {
+        var buf = _buffer;
+        int elemSize = Math.Max(1, Unsafe.SizeOf<T>());
+        int stride = Math.Max(1, 4096 / elemSize);
+        int acc = 0;
+
+        for (int i = 0; i < buf.Length; i += stride)
+        {
+            acc ^= Unsafe.As<T, byte>(ref buf[i]);
+        }
+
+        acc ^= (int)Volatile.Read(ref _producer.WriteIndex);
+        acc ^= (int)Volatile.Read(ref _consumer.ReadIndex);
+        _pageTouchSink = acc;
+        return buf.Length;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

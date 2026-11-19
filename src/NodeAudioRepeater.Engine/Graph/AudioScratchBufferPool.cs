@@ -6,14 +6,15 @@ namespace NodeAudioRepeater.Engine.Graph;
 
 /// <summary>
 /// Pooled contiguous float memory arena for intermediate execution steps.
-/// Rents memory from ArrayPool&lt;float&gt;.Shared and returns it upon plan reclamation
-/// to prevent Large Object Heap (LOH) bloat and keep RAM footprint minimal.
+/// Rents memory from ArrayPool&lt;float&gt;.Shared and returns it upon plan reclamation.
 /// </summary>
 public sealed class AudioScratchBufferPool : IDisposable
 {
     private float[]? _arena;
     private readonly int _slotCapacityFloats;
     private readonly int _slotCount;
+    private readonly int _totalLength;
+    private volatile float _pageTouchSink;
     private bool _disposed;
 
     public int SlotCapacityFloats => _slotCapacityFloats;
@@ -27,9 +28,23 @@ public sealed class AudioScratchBufferPool : IDisposable
 
         _slotCount = slotCount;
         _slotCapacityFloats = maxFramesPerBuffer * maxChannelsPerSlot;
-        int totalNeeded = _slotCount * _slotCapacityFloats;
-        _arena = ArrayPool<float>.Shared.Rent(totalNeeded);
-        Array.Clear(_arena, 0, totalNeeded);
+        _totalLength = _slotCount * _slotCapacityFloats;
+        _arena = ArrayPool<float>.Shared.Rent(_totalLength);
+        Array.Clear(_arena, 0, _totalLength);
+    }
+
+    public void TouchHotPages()
+    {
+        var arena = _arena;
+        if (_disposed || arena == null) return;
+
+        float acc = 0f;
+        int len = Math.Min(_totalLength, arena.Length);
+        for (int i = 0; i < len; i += 1024) // 1024 floats = 4096 bytes (1 OS page)
+        {
+            acc += arena[i];
+        }
+        _pageTouchSink = acc;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

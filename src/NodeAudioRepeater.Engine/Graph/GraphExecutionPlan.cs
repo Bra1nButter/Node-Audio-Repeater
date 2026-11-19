@@ -14,6 +14,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 public sealed class GraphExecutionPlan : IDisposable
 {
     private readonly IGraphExecutionStep[] _steps;
+    private readonly AudioScratchBufferPool _pool;
     private readonly GraphExecutionContext _context;
     private readonly List<IDisposable> _ownedDisposables;
     private readonly IReadOnlyDictionary<string, IVolumeController> _volumeControllers;
@@ -54,7 +55,8 @@ public sealed class GraphExecutionPlan : IDisposable
         MaxFramesPerBuffer = maxFramesPerBuffer;
         MasterSampleRate = masterSampleRate > 0 ? masterSampleRate : 48000;
         _steps = steps ?? throw new ArgumentNullException(nameof(steps));
-        _context = new GraphExecutionContext(pool ?? throw new ArgumentNullException(nameof(pool)));
+        _pool = pool ?? throw new ArgumentNullException(nameof(pool));
+        _context = new GraphExecutionContext(_pool);
         _volumeControllers = volumeControllers ?? new Dictionary<string, IVolumeController>();
         _resamplers = resamplers ?? new Dictionary<string, ISincResampler>();
         _captureBuffers = captureBuffers ?? new Dictionary<string, LockFreeSpscRingBuffer<float>>();
@@ -81,6 +83,33 @@ public sealed class GraphExecutionPlan : IDisposable
         }
 
         _context.SampleTimeFrames += frameCount;
+    }
+
+    /// <summary>
+    /// Pre-faults active audio ring buffers and scratch pool back into physical RAM on a background thread
+    /// right after OS Working Set trimming, preventing page faults on WASAPI real-time audio threads.
+    /// </summary>
+    public void TouchHotAudioPages()
+    {
+        if (_disposed) return;
+
+        try
+        {
+            _pool.TouchHotPages();
+
+            for (int i = 0; i < _allCaptureBuffers.Length; i++)
+            {
+                _allCaptureBuffers[i].TouchHotPages();
+            }
+
+            for (int i = 0; i < _allRenderBuffers.Length; i++)
+            {
+                _allRenderBuffers[i].TouchHotPages();
+            }
+        }
+        catch
+        {
+        }
     }
 
     public void NotifyCapturePacket(string nodeId, int frameCount)

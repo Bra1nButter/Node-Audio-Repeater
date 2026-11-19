@@ -9,87 +9,169 @@ using NodeAudioRepeater.App.ViewModels;
 namespace NodeAudioRepeater.App;
 
 /// <summary>
-/// Main application window with System Tray & Background Hibernation Mode support.
+/// Main application window supporting both App-managed Headless Tray teardown (zero leaks, ~15-25 MB in tray)
+/// and standalone construction for automated UI tests.
 /// </summary>
 public partial class MainWindow : Window
 {
-    private readonly MainViewModel _viewModel;
-    private readonly TrayIconService _trayIconService;
+    private MainViewModel? _viewModel;
+    private readonly TrayIconService? _standaloneTrayIconService;
+    private readonly bool _isAppManaged;
+    private readonly bool _ownsViewModel;
     private bool _isExplicitExitRequested;
+    private bool _isDetachingForTray;
+    private bool _isDetached;
 
-    public MainViewModel ViewModel => _viewModel;
+    public MainViewModel ViewModel => _viewModel!;
 
-    public MainWindow() : this(null)
+    public event EventHandler? CloseToTrayRequested;
+    public event EventHandler? ExplicitCloseRequested;
+
+    public MainWindow() : this(null, isAppManaged: false)
     {
     }
 
-    public MainWindow(MainViewModel? viewModel)
+    public MainWindow(MainViewModel? viewModel) : this(viewModel, isAppManaged: false)
+    {
+    }
+
+    public MainWindow(MainViewModel? viewModel, bool isAppManaged)
     {
         InitializeComponent();
+        _isAppManaged = isAppManaged;
+        _ownsViewModel = viewModel == null && !isAppManaged;
         _viewModel = viewModel ?? new MainViewModel();
         DataContext = _viewModel;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        _viewModel.OnMinimizeToTrayRequested = MoveToBackgroundTray;
         SyncTransformsFromViewModel();
 
-        _trayIconService = new TrayIconService
+        if (!_isAppManaged)
         {
-            IsEngineRunningProvider = () => _viewModel.IsRunning,
-            XrunStatsProvider = () => (_viewModel.Underruns, _viewModel.Overruns)
-        };
-        _trayIconService.RestoreRequested += (_, _) => Dispatcher.Invoke(RestoreFromBackgroundTray);
-        _trayIconService.ToggleEngineRequested += (_, _) => Dispatcher.Invoke(() =>
-        {
-            _viewModel.TogglePlayback();
-            UpdateTrayTooltip();
-        });
-        _trayIconService.ResetXrunRequested += (_, _) => Dispatcher.Invoke(() =>
-        {
-            _viewModel.ResetXrunCountersCommand.Execute(null);
-            UpdateTrayTooltip();
-        });
-        _trayIconService.ExitRequested += (_, _) => Dispatcher.Invoke(() =>
-        {
-            _isExplicitExitRequested = true;
-            Close();
-        });
+            _viewModel.OnMinimizeToTrayRequested = MoveToBackgroundTray;
+
+            _standaloneTrayIconService = new TrayIconService
+            {
+                IsEngineRunningProvider = () => _viewModel?.IsRunning ?? false,
+                XrunStatsProvider = () => _viewModel != null ? (_viewModel.Underruns, _viewModel.Overruns) : (0, 0)
+            };
+            _standaloneTrayIconService.RestoreRequested += (_, _) => Dispatcher.Invoke(RestoreFromBackgroundTray);
+            _standaloneTrayIconService.ToggleEngineRequested += (_, _) => Dispatcher.Invoke(() =>
+            {
+                _viewModel?.TogglePlayback();
+                UpdateTrayTooltip();
+            });
+            _standaloneTrayIconService.ResetXrunRequested += (_, _) => Dispatcher.Invoke(() =>
+            {
+                _viewModel?.ResetXrunCountersCommand.Execute(null);
+                UpdateTrayTooltip();
+            });
+            _standaloneTrayIconService.ExitRequested += (_, _) => Dispatcher.Invoke(() =>
+            {
+                _isExplicitExitRequested = true;
+                Close();
+            });
+        }
 
         Loaded += OnMainWindowLoaded;
         Closing += OnMainWindowClosing;
-        Closed += (_, _) =>
+        Closed += OnMainWindowClosed;
+    }
+
+    /// <summary>
+    /// Completely detaches all event handlers, interaction references, and DataContext,
+    /// then closes the HWND so WPF Direct3D surfaces and VisualTree can be fully reclaimed by GC.
+    /// </summary>
+    public void CloseAndDetachForTray()
+    {
+        _isDetachingForTray = true;
+        DetachBindingsAndReferences();
+        try
         {
-            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
-            _viewModel.OnMinimizeToTrayRequested = null;
-            _trayIconService.Dispose();
-            if (viewModel == null)
+            if (IsLoaded || IsVisible)
             {
-                _viewModel.Dispose();
+                Close();
             }
-        };
+        }
+        catch
+        {
+        }
+    }
+
+    private void DetachBindingsAndReferences()
+    {
+        if (_isDetached) return;
+        _isDetached = true;
+
+        Loaded -= OnMainWindowLoaded;
+        Closing -= OnMainWindowClosing;
+        Closed -= OnMainWindowClosed;
+
+        ResetCanvasInteractionState();
+
+        var vm = _viewModel;
+        if (vm != null)
+        {
+            vm.PropertyChanged -= OnViewModelPropertyChanged;
+            if (!_isAppManaged)
+            {
+                vm.OnMinimizeToTrayRequested = null;
+            }
+        }
+
+        CloseToTrayRequested = null;
+        ExplicitCloseRequested = null;
+        DataContext = null;
+
+        if (_isAppManaged)
+        {
+            _viewModel = null;
+        }
     }
 
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
+        if (_viewModel == null) return;
+
         if (CanvasViewport.ActualWidth > 0 && CanvasViewport.ActualHeight > 0)
         {
             _viewModel.ViewportWidth = CanvasViewport.ActualWidth;
             _viewModel.ViewportHeight = CanvasViewport.ActualHeight;
         }
 
-        if (_viewModel.AutoStartEngineOnLaunch && !_viewModel.IsRunning)
+        if (!_isAppManaged)
         {
-            _viewModel.StartEngine();
-        }
+            if (_viewModel.AutoStartEngineOnLaunch && !_viewModel.IsRunning)
+            {
+                _viewModel.StartEngine();
+            }
 
-        if (_viewModel.StartMinimized)
-        {
-            MoveToBackgroundTray();
+            if (_viewModel.StartMinimized)
+            {
+                MoveToBackgroundTray();
+            }
         }
     }
 
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
-        // Only intercept close (X) when MinimizeToTrayOnClose is enabled and user did not click 'Exit' from Tray
+        if (_isDetachingForTray || _viewModel == null)
+            return;
+
+        if (_isAppManaged)
+        {
+            if (_viewModel.MinimizeToTrayOnClose)
+            {
+                e.Cancel = true;
+                CloseToTrayRequested?.Invoke(this, EventArgs.Empty);
+            }
+            else
+            {
+                e.Cancel = true;
+                ExplicitCloseRequested?.Invoke(this, EventArgs.Empty);
+            }
+            return;
+        }
+
         if (!_isExplicitExitRequested && _viewModel.MinimizeToTrayOnClose)
         {
             e.Cancel = true;
@@ -97,16 +179,34 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnMainWindowClosed(object? sender, EventArgs e)
+    {
+        var vmToDispose = _ownsViewModel ? _viewModel : null;
+        DetachBindingsAndReferences();
+        _standaloneTrayIconService?.Dispose();
+        vmToDispose?.Dispose();
+    }
+
     public void MoveToBackgroundTray()
     {
+        if (_viewModel == null) return;
+
+        if (_isAppManaged)
+        {
+            CloseToTrayRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
         UpdateTrayTooltip();
-        _trayIconService.Show();
+        _standaloneTrayIconService?.Show();
         Hide();
         _viewModel.EnterBackgroundMode();
     }
 
     public void RestoreFromBackgroundTray()
     {
+        if (_viewModel == null) return;
+
         _viewModel.ExitBackgroundMode();
         Show();
         if (WindowState == WindowState.Minimized)
@@ -115,18 +215,18 @@ public partial class MainWindow : Window
         }
         Activate();
         Focus();
-        _trayIconService.Hide();
+        _standaloneTrayIconService?.Hide();
     }
 
     private void UpdateTrayTooltip()
     {
-        string state = _viewModel.IsRunning ? "Активен" : "Остановлен";
-        _trayIconService.UpdateTooltip($"Node Audio Repeater ({state}) | XRun: {_viewModel.Underruns} / {_viewModel.Overruns}");
+        if (_viewModel == null) return;
+        _standaloneTrayIconService?.UpdateTooltip(_viewModel.BuildTrayTooltipText());
     }
 
     private void OnCanvasViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
+        if (_viewModel != null && e.NewSize.Width > 0 && e.NewSize.Height > 0)
         {
             _viewModel.ViewportWidth = e.NewSize.Width;
             _viewModel.ViewportHeight = e.NewSize.Height;
@@ -135,6 +235,8 @@ public partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_viewModel == null) return;
+
         if (e.PropertyName is nameof(MainViewModel.CanvasScale) or nameof(MainViewModel.CanvasTranslateX) or nameof(MainViewModel.CanvasTranslateY))
         {
             SyncTransformsFromViewModel();
@@ -143,7 +245,7 @@ public partial class MainWindow : Window
         {
             SyncPendingCableVisualState();
         }
-        else if (_viewModel.IsInBackgroundTrayMode &&
+        else if (!_isAppManaged && _viewModel.IsInBackgroundTrayMode &&
                  e.PropertyName is nameof(MainViewModel.Underruns) or nameof(MainViewModel.Overruns) or nameof(MainViewModel.IsRunning))
         {
             UpdateTrayTooltip();
@@ -152,6 +254,7 @@ public partial class MainWindow : Window
 
     private void SyncTransformsFromViewModel()
     {
+        if (_viewModel == null) return;
         CanvasScaleTransform?.SetCurrentValue(ScaleTransform.ScaleXProperty, _viewModel.CanvasScale);
         CanvasScaleTransform?.SetCurrentValue(ScaleTransform.ScaleYProperty, _viewModel.CanvasScale);
         CanvasTranslateTransform?.SetCurrentValue(TranslateTransform.XProperty, _viewModel.CanvasTranslateX);
@@ -160,12 +263,14 @@ public partial class MainWindow : Window
 
     public void ApplyZoomAtViewportPoint(double targetScale, Point viewportPoint)
     {
+        if (_viewModel == null) return;
         _viewModel.ZoomAtPoint(targetScale, viewportPoint.X, viewportPoint.Y);
         SyncTransformsFromViewModel();
     }
 
     private void OnSelectNodeGraphView(object sender, RoutedEventArgs e)
     {
+        if (_viewModel == null) return;
         if (_viewModel.HasUnappliedDslEdits)
         {
             _viewModel.ApplyDslText();
@@ -175,12 +280,13 @@ public partial class MainWindow : Window
 
     private void OnSelectStringTableView(object sender, RoutedEventArgs e)
     {
+        if (_viewModel == null) return;
         _viewModel.CurrentViewMode = AppViewMode.StringTable;
     }
 
     private void OnToggleConnectionMuteClick(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
+        if (_viewModel != null && sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
         {
             conn.IsMuted = !conn.IsMuted;
             _viewModel.StatusMessage = conn.IsMuted ? "Маршрут заглушен (Mute)." : "Маршрут включен.";
@@ -189,7 +295,7 @@ public partial class MainWindow : Window
 
     private void OnResetConnectionVolumeClick(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
+        if (_viewModel != null && sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
         {
             conn.Volume = 1.0f;
             _viewModel.StatusMessage = "Громкость маршрута сброшена на 100%.";
@@ -198,7 +304,7 @@ public partial class MainWindow : Window
 
     private void OnDeleteConnectionMenuClick(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
+        if (_viewModel != null && sender is MenuItem mi && mi.DataContext is ConnectionViewModel conn)
         {
             _viewModel.RemoveConnection(conn);
         }
@@ -206,7 +312,7 @@ public partial class MainWindow : Window
 
     private void OnDeleteNodeClick(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement fe && fe.DataContext is NodeViewModel node)
+        if (_viewModel != null && sender is FrameworkElement fe && fe.DataContext is NodeViewModel node)
         {
             _viewModel.RemoveNode(node);
         }
