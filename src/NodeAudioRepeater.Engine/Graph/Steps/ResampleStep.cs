@@ -5,8 +5,8 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Resamples audio frames from source sample rate to destination sample rate via ISincResampler.
-/// Pre-warms freshly created resamplers so the staging buffer always has sufficient lookahead taps
-/// across multi-rate branches, eliminating fractional boundary short-reads.
+/// Pre-warms freshly created resamplers proportionally to NominalRatio so the staging buffer always
+/// has sufficient lookahead taps across all rate ratios (including 192 kHz -> 48 kHz).
 /// </summary>
 public sealed class ResampleStep : IGraphExecutionStep
 {
@@ -45,11 +45,9 @@ public sealed class ResampleStep : IGraphExecutionStep
 
         if (isFreshResampler)
         {
-            // Prime staging buffer with 18 frames of zero lookahead so (int)pos + TapsPerPhase <= _stagingCount
-            // holds for every output sample from the very first audio block.
-            Span<float> warmupIn = stackalloc float[18 * _channels];
-            Span<float> warmupOut = stackalloc float[_channels];
-            warmupIn.Clear();
+            int warmupFrames = Math.Max(32, (int)Math.Ceiling(20.0 * Math.Max(1.0, resampler.NominalRatio)));
+            float[] warmupIn = new float[warmupFrames * _channels];
+            float[] warmupOut = new float[_channels];
             _resampler.ProcessInterleaved(warmupIn, warmupOut, out _, out _);
         }
     }

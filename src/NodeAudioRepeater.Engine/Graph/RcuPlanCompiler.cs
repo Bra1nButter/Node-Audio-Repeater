@@ -66,7 +66,7 @@ public sealed partial class RcuPlanCompiler
         int maxChannels = Math.Max(2, activeNodes.Select(n => resolvedNodeFormats[n.Id].Channels).DefaultIfEmpty(2).Max());
         double maxRateScale = Math.Max(1.0, (double)maxSampleRate / Math.Max(8000, Math.Min(masterSampleRate, minSampleRate)));
 
-        int maxQuantumFrames = Math.Clamp(safeBufferFrames * 4, 512, 1024);
+        int maxQuantumFrames = Math.Clamp(safeBufferFrames * 4, 512, 2048);
         int maxScratchFramesPerBuffer = (int)Math.Ceiling(maxQuantumFrames * maxRateScale) + 32;
 
         long generation = Interlocked.Increment(ref _generationCounter);
@@ -77,6 +77,7 @@ public sealed partial class RcuPlanCompiler
         var captureBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
         var renderBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
         var nodeVolumeSteps = new Dictionary<string, VolumeStep>(StringComparer.OrdinalIgnoreCase);
+        var captureSteps = new Dictionary<string, CaptureStep>(StringComparer.OrdinalIgnoreCase);
 
         int currentSlot = 0;
         var nodeOutputSlots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -105,8 +106,10 @@ public sealed partial class RcuPlanCompiler
                 inFormat.SampleRate,
                 masterSampleRate)
             {
-                EnableXrunProtection = EnableXrunProtection
+                EnableXrunProtection = EnableXrunProtection,
+                EnableDriftCompensation = EnableXrunProtection
             };
+            captureSteps[node.Id] = captureStep;
             steps.Add(captureStep);
 
             var volController = ResolveVolumeController(node.Id, node.Volume, node.IsMuted, inFormat.SampleRate, previousPlan, node.MaxVolume);
@@ -228,7 +231,6 @@ public sealed partial class RcuPlanCompiler
             }
             else if (node is OutputDeviceNode && incomingLinks.Count > 1)
             {
-                // Prevent hard digital clipping when summing multiple inputs directly into an OutputDeviceNode
                 limiter = new SoftKneePeakLimiter(0.95f, isStereoLinked: true);
             }
 
@@ -267,6 +269,7 @@ public sealed partial class RcuPlanCompiler
             renderBuffers,
             ownedDisposables,
             resamplers,
-            nodeVolumeSteps);
+            nodeVolumeSteps,
+            captureSteps);
     }
 }

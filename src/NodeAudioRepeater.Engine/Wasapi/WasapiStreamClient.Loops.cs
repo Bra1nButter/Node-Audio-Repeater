@@ -19,7 +19,7 @@ public sealed partial class WasapiStreamClient
             mmcssHandle = NativeMethods.AvSetMmThreadCharacteristics("Pro Audio", ref taskIndex);
             if (mmcssHandle != IntPtr.Zero)
             {
-                NativeMethods.AvSetMmThreadPriority(mmcssHandle, AvrtPriority.High);
+                NativeMethods.AvSetMmThreadPriority(mmcssHandle, AvrtPriority.Critical);
             }
         }
 
@@ -152,7 +152,7 @@ public sealed partial class WasapiStreamClient
             mmcssHandle = NativeMethods.AvSetMmThreadCharacteristics("Pro Audio", ref taskIndex);
             if (mmcssHandle != IntPtr.Zero)
             {
-                NativeMethods.AvSetMmThreadPriority(mmcssHandle, AvrtPriority.High);
+                NativeMethods.AvSetMmThreadPriority(mmcssHandle, AvrtPriority.Critical);
             }
         }
 
@@ -166,7 +166,10 @@ public sealed partial class WasapiStreamClient
             int streamChannels = _streamFormat.Channels;
             bool isExclusive = audioClient.IsExclusive;
 
-            int prefillFrames = isExclusive ? totalBufferFrames : Math.Min(_config.BufferFrameSize, totalBufferFrames);
+            // Prefill the complete WASAPI endpoint buffer on startup in BOTH Exclusive and Shared modes.
+            // Prevents a large first-callback burst in Shared Mode (totalBufferFrames - padding)
+            // that would otherwise drain the capture ring buffer dry at buffer sizes <= 512.
+            int prefillFrames = totalBufferFrames;
             if (prefillFrames > 0)
             {
                 IntPtr initialBuffer = renderClient.GetBuffer(prefillFrames);

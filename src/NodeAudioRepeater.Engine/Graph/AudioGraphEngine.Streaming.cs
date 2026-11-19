@@ -13,6 +13,8 @@ public sealed partial class AudioGraphEngine
         var plan = _coordinator.ActivePlan;
         if (plan == null) return;
 
+        plan.NotifyCapturePacket(nodeId, frameCount);
+
         var ringBuffer = plan.GetCaptureBuffer(nodeId);
         if (ringBuffer == null) return;
 
@@ -60,12 +62,6 @@ public sealed partial class AudioGraphEngine
 
         if (ringBuffer != null)
         {
-            // Demand-driven synchronized pumping:
-            // If ANY active render node needs frames not yet in its ring buffer (e.g. when multiple outputs
-            // are connected to one repeater/input with slightly different callback phases or buffer sizes),
-            // pump the graph under _audioExecutionLock until its deficit is satisfied.
-            // Because one ExecuteAudioBlock pushes frames into ALL active render ring buffers simultaneously,
-            // sibling outputs will find their buffers already populated when their callbacks wake up.
             if (ringBuffer.Count < neededFloats)
             {
                 lock (_audioExecutionLock)

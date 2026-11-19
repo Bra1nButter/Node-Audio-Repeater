@@ -16,6 +16,8 @@ public sealed class AppSettingsModel
     public bool EnableXrunProtection { get; set; } = true;
     public bool EnableExclusiveModeByDefault { get; set; }
     public bool ShowMinimap { get; set; } = true;
+    public string? StartupProfileId { get; set; }
+    public string? StartupProfileName { get; set; }
 }
 
 public sealed class AppSettingsService

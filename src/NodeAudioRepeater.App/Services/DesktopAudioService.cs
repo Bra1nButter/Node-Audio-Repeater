@@ -27,6 +27,7 @@ public sealed class DesktopAudioService : IDisposable
 
     private int _bufferFrameSize = 128;
     private int _sampleRate = 48000;
+    private int _activeRoutesCount;
     private bool _disposed;
 
     public IAudioDeviceEnumerator DeviceEnumerator => _deviceEnumerator;
@@ -94,6 +95,7 @@ public sealed class DesktopAudioService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(graph);
         _bufferFrameSize = Math.Clamp(bufferFrameSize, 16, 4096);
+        _activeRoutesCount = graph.Links.Count;
 
         var masterOutput = graph.Nodes
             .OfType<OutputDeviceNode>()
@@ -132,42 +134,24 @@ public sealed class DesktopAudioService : IDisposable
 
     public void ResetXrunCounters()
     {
-        var plan = _engine.ActivePlan;
-        if (plan != null && _engine.Graph != null)
-        {
-            foreach (var node in _engine.Graph.Nodes)
-            {
-                plan.GetCaptureBuffer(node.Id)?.ResetCounters();
-                plan.GetRenderBuffer(node.Id)?.ResetCounters();
-            }
-        }
+        _engine.ActivePlan?.ResetAllXrunCounters();
     }
 
     public EngineStats GetStats()
     {
         double latencyMs = _sampleRate > 0 ? ((double)_bufferFrameSize / _sampleRate) * 1000.0 : 2.66;
-        int activeRoutes = _engine.Graph?.Links.Count ?? 0;
 
         long underruns = 0;
         long overruns = 0;
-
         var plan = _engine.ActivePlan;
-        if (plan != null && _engine.Graph != null)
-        {
-            foreach (var node in _engine.Graph.Nodes)
-            {
-                var (nodeUnderruns, nodeOverruns) = _engine.GetNodeXrunCounts(node.Id);
-                underruns += nodeUnderruns;
-                overruns += nodeOverruns;
-            }
-        }
+        plan?.GetTotalXrunCounts(out underruns, out overruns);
 
         return new EngineStats(
             IsRunning: _engine.IsRunning,
             BufferFrames: _bufferFrameSize,
             LatencyMs: Math.Round(latencyMs, 2),
             SampleRate: _sampleRate,
-            ActiveRoutes: activeRoutes,
+            ActiveRoutes: _activeRoutesCount,
             Underruns: underruns,
             Overruns: overruns);
     }

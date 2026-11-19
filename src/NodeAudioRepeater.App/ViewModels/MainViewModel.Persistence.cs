@@ -5,12 +5,287 @@ using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Serialization;
 using NodeAudioRepeater.Core.Serialization.Devices;
+using NodeAudioRepeater.Core.Serialization.Dtos;
 using NodeAudioRepeater.Core.Serialization.Json;
 
 namespace NodeAudioRepeater.App.ViewModels;
 
 public sealed partial class MainViewModel
 {
+    public void RefreshProfiles()
+    {
+        _isSyncingProfiles = true;
+        try
+        {
+            var all = _profileLibrary.GetAllProfiles(_startupProfileId);
+
+            Profiles.Clear();
+            foreach (var p in all)
+            {
+                Profiles.Add(p);
+            }
+
+            StartupProfileOptions.Clear();
+            var defaultOption = new AudioProfileInfo(
+                string.Empty,
+                "Стартовый шаблон по умолчанию",
+                string.Empty,
+                DateTimeOffset.MinValue,
+                string.IsNullOrWhiteSpace(_startupProfileId));
+            StartupProfileOptions.Add(defaultOption);
+            foreach (var p in all)
+            {
+                StartupProfileOptions.Add(p);
+            }
+
+            _selectedProfile = !string.IsNullOrWhiteSpace(_activeProfileId)
+                ? Profiles.FirstOrDefault(p => string.Equals(p.Id, _activeProfileId, StringComparison.OrdinalIgnoreCase))
+                : null;
+            OnPropertyChanged(nameof(SelectedProfile));
+            OnPropertyChanged(nameof(ActiveProfileDisplayName));
+
+            _selectedStartupProfileOption = !string.IsNullOrWhiteSpace(_startupProfileId)
+                ? StartupProfileOptions.FirstOrDefault(p => string.Equals(p.Id, _startupProfileId, StringComparison.OrdinalIgnoreCase)) ?? defaultOption
+                : defaultOption;
+            OnPropertyChanged(nameof(SelectedStartupProfileOption));
+
+            if (_managedSelectedProfile != null)
+            {
+                var updatedManaged = Profiles.FirstOrDefault(p => string.Equals(p.Id, _managedSelectedProfile.Id, StringComparison.OrdinalIgnoreCase));
+                _managedSelectedProfile = updatedManaged ?? Profiles.FirstOrDefault();
+                OnPropertyChanged(nameof(ManagedSelectedProfile));
+                RenameProfileName = _managedSelectedProfile?.Name ?? string.Empty;
+            }
+            else if (Profiles.Count > 0)
+            {
+                _managedSelectedProfile = _selectedProfile ?? Profiles[0];
+                OnPropertyChanged(nameof(ManagedSelectedProfile));
+                RenameProfileName = _managedSelectedProfile?.Name ?? string.Empty;
+            }
+        }
+        finally
+        {
+            _isSyncingProfiles = false;
+        }
+    }
+
+    private void SetActiveProfileSelection(string? profileId)
+    {
+        _activeProfileId = profileId;
+        _isSyncingProfiles = true;
+        try
+        {
+            _selectedProfile = !string.IsNullOrWhiteSpace(profileId)
+                ? Profiles.FirstOrDefault(p => string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase))
+                : null;
+            OnPropertyChanged(nameof(SelectedProfile));
+            OnPropertyChanged(nameof(ActiveProfileDisplayName));
+        }
+        finally
+        {
+            _isSyncingProfiles = false;
+        }
+    }
+
+    private void LoadStartupProfileOrDefault()
+    {
+        if (!string.IsNullOrWhiteSpace(_startupProfileId) && _profileLibrary.ProfileExists(_startupProfileId))
+        {
+            if (LoadProfileById(_startupProfileId, recordUndo: false))
+            {
+                StatusMessage = $"Загружен профиль автозапуска: '{ActiveProfileDisplayName}'.";
+                return;
+            }
+        }
+
+        LoadDefaultTemplate();
+    }
+
+    public AudioProfileInfo CreateProfileFromCurrent(string? profileName)
+    {
+        string name = string.IsNullOrWhiteSpace(profileName)
+            ? GenerateUniqueProfileName("Профиль")
+            : profileName.Trim();
+
+        var dto = BuildPresetDto(name);
+        var saved = _profileLibrary.SaveProfile(name, dto, existingProfileId: null, startupProfileId: _startupProfileId);
+        _activeProfileId = saved.Id;
+        NewProfileName = string.Empty;
+        RefreshProfiles();
+        StatusMessage = $"Создан и сохранён профиль '{saved.Name}'.";
+        return saved;
+    }
+
+    public AudioProfileInfo CreateTemplateProfile(string? profileName)
+    {
+        LoadDefaultTemplate();
+        return CreateProfileFromCurrent(profileName);
+    }
+
+    public AudioProfileInfo SaveCurrentProfile()
+    {
+        if (!string.IsNullOrWhiteSpace(_activeProfileId) && _selectedProfile != null)
+        {
+            return SaveCurrentToProfile(_activeProfileId, _selectedProfile.Name);
+        }
+
+        return CreateProfileFromCurrent(string.IsNullOrWhiteSpace(NewProfileName) ? null : NewProfileName);
+    }
+
+    public AudioProfileInfo SaveCurrentToProfile(string profileId, string profileName)
+    {
+        var dto = BuildPresetDto(profileName);
+        var saved = _profileLibrary.SaveProfile(profileName, dto, existingProfileId: profileId, startupProfileId: _startupProfileId);
+        _activeProfileId = saved.Id;
+        RefreshProfiles();
+        StatusMessage = $"Профиль '{saved.Name}' сохранён.";
+        return saved;
+    }
+
+    public bool LoadProfileById(string profileId, bool recordUndo = true)
+    {
+        try
+        {
+            var report = _profileLibrary.LoadProfile(profileId);
+            if (report == null || !report.Success)
+            {
+                StatusMessage = "Не удалось загрузить выбранный профиль.";
+                return false;
+            }
+
+            bool prevSuppress = _suppressUndoRecording;
+            if (!recordUndo) _suppressUndoRecording = true;
+            try
+            {
+                ApplyPresetReport(report);
+            }
+            finally
+            {
+                _suppressUndoRecording = prevSuppress;
+            }
+
+            SetActiveProfileSelection(report.Preset.Id);
+            RefreshProfiles();
+            StatusMessage = $"Загружен профиль '{report.Preset.Name}'.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Ошибка загрузки профиля: {ex.Message}";
+            return false;
+        }
+    }
+
+    public AudioProfileInfo? RenameProfile(string profileId, string newName)
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            StatusMessage = "Укажите новое название профиля.";
+            return null;
+        }
+
+        var renamed = _profileLibrary.RenameProfile(profileId, newName, _startupProfileId);
+        if (renamed == null)
+        {
+            StatusMessage = "Не удалось переименовать профиль.";
+            return null;
+        }
+
+        if (string.Equals(_startupProfileId, renamed.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            _startupProfileName = renamed.Name;
+            SaveAppSettings();
+        }
+
+        RefreshProfiles();
+        StatusMessage = $"Профиль переименован в '{renamed.Name}'.";
+        return renamed;
+    }
+
+    public AudioProfileInfo? DuplicateProfile(string profileId)
+    {
+        var copy = _profileLibrary.DuplicateProfile(profileId, null, _startupProfileId);
+        if (copy == null)
+        {
+            StatusMessage = "Не удалось дублировать профиль.";
+            return null;
+        }
+
+        RefreshProfiles();
+        StatusMessage = $"Создана копия профиля: '{copy.Name}'.";
+        return copy;
+    }
+
+    public bool DeleteProfile(string profileId)
+    {
+        if (!_profileLibrary.DeleteProfile(profileId))
+            return false;
+
+        if (string.Equals(_activeProfileId, profileId, StringComparison.OrdinalIgnoreCase))
+        {
+            _activeProfileId = null;
+        }
+
+        if (string.Equals(_startupProfileId, profileId, StringComparison.OrdinalIgnoreCase))
+        {
+            _startupProfileId = null;
+            _startupProfileName = null;
+            SaveAppSettings();
+        }
+
+        RefreshProfiles();
+        StatusMessage = "Профиль удалён.";
+        return true;
+    }
+
+    public void SetStartupProfile(string? profileId)
+    {
+        if (string.IsNullOrWhiteSpace(profileId))
+        {
+            _startupProfileId = null;
+            _startupProfileName = null;
+            SaveAppSettings();
+            RefreshProfiles();
+            OnPropertyChanged(nameof(StartupProfileId));
+            StatusMessage = "Автозапуск сброшен на стартовый шаблон по умолчанию.";
+            return;
+        }
+
+        var match = Profiles.FirstOrDefault(p => string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase))
+                    ?? _profileLibrary.GetAllProfiles().FirstOrDefault(p => string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase));
+
+        if (match == null)
+            return;
+
+        _startupProfileId = match.Id;
+        _startupProfileName = match.Name;
+        SaveAppSettings();
+        RefreshProfiles();
+        OnPropertyChanged(nameof(StartupProfileId));
+        StatusMessage = $"Профиль '{match.Name}' назначен для запуска при старте программы.";
+    }
+
+    private string GenerateUniqueProfileName(string baseName)
+    {
+        int i = Profiles.Count + 1;
+        string candidate = $"{baseName} {i}";
+        while (Profiles.Any(p => string.Equals(p.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+        {
+            candidate = $"{baseName} {++i}";
+        }
+        return candidate;
+    }
+
+    private GraphPresetDto BuildPresetDto(string presetName)
+    {
+        var graph = BuildCoreGraphModel();
+        var engineSettings = new EngineSettingsDto
+        {
+            DefaultLatency = _masterBufferFrameSize
+        };
+        return graph.ToPresetDto(presetName, engineSettings);
+    }
+
     private void InitializeUndoHistory()
     {
         _undoRedo.Initialize(CaptureUndoSnapshot("Начальное состояние"));
@@ -114,6 +389,8 @@ public sealed partial class MainViewModel
         _enableXrunProtection = s.EnableXrunProtection;
         _enableExclusiveModeByDefault = s.EnableExclusiveModeByDefault;
         _showMinimap = s.ShowMinimap;
+        _startupProfileId = s.StartupProfileId;
+        _startupProfileName = s.StartupProfileName;
         _audioService.EnableXrunProtection = _enableXrunProtection;
         UpdateLatencyDisplay();
     }
@@ -129,7 +406,9 @@ public sealed partial class MainViewModel
             DefaultBufferFrameSize = _masterBufferFrameSize,
             EnableXrunProtection = _enableXrunProtection,
             EnableExclusiveModeByDefault = _enableExclusiveModeByDefault,
-            ShowMinimap = _showMinimap
+            ShowMinimap = _showMinimap,
+            StartupProfileId = _startupProfileId,
+            StartupProfileName = _startupProfileName
         };
         _settingsService.Save(model);
     }
@@ -168,12 +447,7 @@ public sealed partial class MainViewModel
 
     public string ExportPresetToJson(string presetName = "MyPreset")
     {
-        var graph = BuildCoreGraphModel();
-        var engineSettings = new NodeAudioRepeater.Core.Serialization.Dtos.EngineSettingsDto
-        {
-            DefaultLatency = _masterBufferFrameSize
-        };
-        var presetDto = graph.ToPresetDto(presetName, engineSettings);
+        var presetDto = BuildPresetDto(presetName);
         return _presetManager.ExportToJson(presetDto);
     }
 
@@ -183,13 +457,7 @@ public sealed partial class MainViewModel
     {
         try
         {
-            var graph = BuildCoreGraphModel();
-            var engineSettings = new NodeAudioRepeater.Core.Serialization.Dtos.EngineSettingsDto
-            {
-                DefaultLatency = _masterBufferFrameSize
-            };
-            var presetDto = graph.ToPresetDto("MyPreset", engineSettings);
-
+            var presetDto = BuildPresetDto(_selectedProfile?.Name ?? "MyPreset");
             string filePath = customFilePath ?? GetDefaultPresetFilePath();
             _presetManager.SaveToFile(filePath, presetDto);
             StatusMessage = $"Пресет сохранен: {filePath}";

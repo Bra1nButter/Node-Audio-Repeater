@@ -135,9 +135,15 @@ public sealed class WasapiAudioClient : IDisposable
                         uint rem = periodFrames % periodInfo.FundamentalPeriodInFrames;
                         if (rem != 0)
                         {
-                            periodFrames += (periodInfo.FundamentalPeriodInFrames - rem);
+                            uint roundedUp = periodFrames + (periodInfo.FundamentalPeriodInFrames - rem);
+                            uint roundedDown = periodFrames - rem;
+                            periodFrames = (roundedUp <= periodInfo.MaxPeriodInFrames)
+                                ? roundedUp
+                                : Math.Max(periodInfo.MinPeriodInFrames, roundedDown);
                         }
                     }
+
+                    periodFrames = Math.Clamp(periodFrames, periodInfo.MinPeriodInFrames, periodInfo.MaxPeriodInFrames);
                 }
 
                 _client.InitializeSharedAudioStream(
@@ -162,6 +168,8 @@ public sealed class WasapiAudioClient : IDisposable
             try
             {
                 long defaultPeriodHns = _client.DefaultDevicePeriod;
+                long requestedHns = ComputeHnsDuration(Math.Max(config.BufferFrameSize, 128), preferredSharedFormat.SampleRate);
+                long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns);
                 var flags = ReferenceEquals(preferredSharedFormat, nativeMixFormat)
                     ? AudioClientStreamFlags.EventCallback
                     : (AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality);
@@ -169,7 +177,7 @@ public sealed class WasapiAudioClient : IDisposable
                 _client.Initialize(
                     AudioClientShareMode.Shared,
                     flags,
-                    defaultPeriodHns,
+                    bufferDurationHns,
                     0,
                     preferredSharedFormat,
                     Guid.Empty);
@@ -192,10 +200,13 @@ public sealed class WasapiAudioClient : IDisposable
                 var mixFormat = _client.MixFormat;
                 var rateMatchedFormat = WaveFormat.CreateIeeeFloatWaveFormat(waveFormat.SampleRate, mixFormat.Channels);
                 long defaultPeriodHns = _client.DefaultDevicePeriod;
+                long requestedHns = ComputeHnsDuration(Math.Max(config.BufferFrameSize, 128), rateMatchedFormat.SampleRate);
+                long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns);
+
                 _client.Initialize(
                     AudioClientShareMode.Shared,
                     AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality,
-                    defaultPeriodHns,
+                    bufferDurationHns,
                     0,
                     rateMatchedFormat,
                     Guid.Empty);
@@ -215,10 +226,13 @@ public sealed class WasapiAudioClient : IDisposable
         {
             var mixFormat = _client.MixFormat;
             long defaultPeriodHns = _client.DefaultDevicePeriod;
+            long requestedHns = ComputeHnsDuration(Math.Max(config.BufferFrameSize, 128), mixFormat.SampleRate);
+            long bufferDurationHns = Math.Max(defaultPeriodHns * 2, requestedHns);
+
             _client.Initialize(
                 AudioClientShareMode.Shared,
                 AudioClientStreamFlags.EventCallback,
-                defaultPeriodHns,
+                bufferDurationHns,
                 0,
                 mixFormat,
                 Guid.Empty);

@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:NodeAudioRepeater.App.ViewModels"
+        xmlns:svc="clr-namespace:NodeAudioRepeater.App.Services"
         mc:Ignorable="d"
         Title="Node Audio Repeater — Низколатентный многоканальный повторитель звука"
         Height="860" Width="1360"
@@ -29,7 +30,7 @@
             <WrapPanel x:Name="ToolbarWrapPanel" Orientation="Horizontal" VerticalAlignment="Center">
 
                 <!-- Cluster 1: App Brand -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,20,4">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,18,4">
                     <Border Width="28" Height="28" CornerRadius="6" Background="{StaticResource AccentCyanBrush}" Margin="0,0,10,0">
                         <TextBlock Text="▲" Foreground="#000000" FontSize="14" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
@@ -40,7 +41,7 @@
                 </StackPanel>
 
                 <!-- Cluster 2: Engine Playback -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,18,4">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,16,4">
                     <Button Command="{Binding TogglePlaybackCommand}"
                             Background="{Binding EngineStatusColor}"
                             Foreground="#000000" FontWeight="Bold" FontSize="12" Padding="14,7">
@@ -51,9 +52,9 @@
                 </StackPanel>
 
                 <!-- Cluster 3: Latency & Hardware Buffer Size Controls -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,18,4">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,16,4">
                     <TextBlock Text="Буфер аппаратный:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
-                    <ComboBox Width="100" Margin="0,0,10,0"
+                    <ComboBox Width="92" Margin="0,0,8,0"
                               ItemsSource="{Binding AvailableBufferSizes}"
                               SelectedItem="{Binding MasterBufferFrameSize, Mode=TwoWay}"/>
 
@@ -66,8 +67,8 @@
                 </StackPanel>
 
                 <!-- Cluster 4: View Mode Switcher -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,16,4">
-                    <RadioButton Content="🗺 Карта маршрутизации" GroupName="ViewMode"
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,14,4">
+                    <RadioButton Content="🗺 Карта" GroupName="ViewMode"
                                  IsChecked="{Binding IsNodeGraphView, Mode=OneWay}"
                                  Click="OnSelectNodeGraphView"
                                  Margin="0,0,4,0"/>
@@ -76,17 +77,19 @@
                                  Click="OnSelectStringTableView"/>
                 </StackPanel>
 
-                <!-- Cluster 5: Node Adding, Undo/Redo & Populate System I/O Actions -->
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4">
+                <!-- Cluster 5: Undo/Redo, Node Adding & Populate System I/O Actions -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,14,4">
                     <Button x:Name="UndoButton"
-                            Content="↩ Отменить"
+                            Content="↩"
                             ToolTip="Отменить последнее действие (Ctrl+Z)"
                             Command="{Binding UndoCommand}"
+                            Padding="9,6"
                             Margin="0,0,4,0"/>
                     <Button x:Name="RedoButton"
-                            Content="↪ Повторить"
+                            Content="↪"
                             ToolTip="Повторить отменённое действие (Ctrl+Y)"
                             Command="{Binding RedoCommand}"
+                            Padding="9,6"
                             Margin="0,0,8,0"/>
                     <Button Content="+ Вход" Command="{Binding AddInputNodeCommand}" Margin="0,0,4,0"/>
                     <Button Content="+ Повторитель" Command="{Binding AddRepeaterNodeCommand}" Margin="0,0,4,0"/>
@@ -112,14 +115,34 @@
                     </Button>
                 </StackPanel>
 
-                <!-- Cluster 6: Presets, Template Reset, Settings & Background Tray Mode -->
+                <!-- Cluster 6: Multi-Profile Switcher, Manager, Reset, Settings & Background Tray Mode -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,0,4">
-                    <Button Content="💾 Сохранить" Command="{Binding SavePresetToFileCommand}" Margin="0,0,4,0"/>
-                    <Button Content="📂 Загрузить" Command="{Binding LoadPresetFromFileCommand}" Margin="0,0,4,0"/>
-                    <Button Content="🔄 Сброс" Command="{Binding LoadDefaultTemplateCommand}" Margin="0,0,6,0"/>
+                    <TextBlock Text="Профиль:" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <ComboBox x:Name="ProfileSelectorComboBox"
+                              Width="168" Height="30"
+                              Margin="0,0,4,0"
+                              ToolTip="Быстрое переключение сохранённых профилей маршрутизации"
+                              ItemsSource="{Binding Profiles}"
+                              SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                              DisplayMemberPath="DisplayName"/>
+                    <Button x:Name="SaveCurrentProfileButton"
+                            Content="💾"
+                            ToolTip="Сохранить текущую схему в активный профиль (или создать новый)"
+                            Command="{Binding SaveCurrentProfileCommand}"
+                            Padding="9,6"
+                            Margin="0,0,4,0"/>
+                    <Button x:Name="OpenProfilesManagerButton"
+                            Content="📁 Профили"
+                            ToolTip="Управление профилями: создать, переименовать, удалить и выбрать профиль автозапуска"
+                            Command="{Binding OpenProfilesManagerCommand}"
+                            Margin="0,0,4,0"/>
+                    <Button Content="🔄 Сброс"
+                            ToolTip="Загрузить стартовый шаблон маршрутизации"
+                            Command="{Binding LoadDefaultTemplateCommand}"
+                            Margin="0,0,4,0"/>
                     <Button x:Name="OpenSettingsButton"
                             Content="⚙ Настройки"
-                            ToolTip="Настройки приложения и автозапуска с Windows"
+                            ToolTip="Настройки приложения, автозапуска и профиля старта"
                             Command="{Binding OpenSettingsCommand}"
                             Margin="0,0,4,0"/>
                     <Button x:Name="MinimizeToTrayButton"
@@ -171,6 +194,9 @@
                             <Separator/>
                             <MenuItem Header="↩ Отменить (Ctrl+Z)" Command="{Binding UndoCommand}"/>
                             <MenuItem Header="↪ Повторить (Ctrl+Y)" Command="{Binding RedoCommand}"/>
+                            <Separator/>
+                            <MenuItem Header="📁 Управление профилями..." Command="{Binding OpenProfilesManagerCommand}"/>
+                            <MenuItem Header="💾 Сохранить в текущий профиль" Command="{Binding SaveCurrentProfileCommand}"/>
                             <Separator/>
                             <MenuItem Header="🔌 Отобразить / скрыть входы и выходы без связей" Command="{Binding PopulateAllSystemDevicesCommand}"/>
                             <MenuItem Header="📐 Автоматическая раскладка узлов" Command="{Binding AutoLayoutCommand}"/>
@@ -539,7 +565,7 @@
                                                 </Canvas>
                                             </StackPanel>
 
-                                            <!-- 3: Pins Area (Full-Row Transparent Border Hitbox so clicking socket or row detaches/connects reliably) -->
+                                            <!-- 3: Pins Area -->
                                             <Grid Grid.Row="3" Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -663,7 +689,7 @@
                                                                Margin="6,0,0,0" Width="42" TextAlignment="Right"/>
                                                 </Grid>
 
-                                                <!-- Quality Mode & Format Selectors (ONLY on Repeater / Mixer Nodes; Manual selectors hidden in Auto modes) -->
+                                                <!-- Quality Mode & Format Selectors (ONLY on Repeater / Mixer Nodes; Manual hidden in Auto modes) -->
                                                 <StackPanel Visibility="{Binding IsMixerNode, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                     <Grid Margin="0,0,0,6">
                                                         <Grid.ColumnDefinitions>
@@ -818,7 +844,7 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <!-- 3. Visible Connection Wires (ZIndex=10, IsHitTestVisible=False so they draw cleanly to pin centers without blocking clicks) -->
+                    <!-- 3. Visible Connection Wires (ZIndex=10, IsHitTestVisible=False) -->
                     <ItemsControl ItemsSource="{Binding Connections}" Panel.ZIndex="10" IsHitTestVisible="False">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -1357,7 +1383,7 @@
                   Background="#B3000000"
                   Visibility="{Binding IsSettingsOpen, Converter={StaticResource BooleanToVisibilityConverter}}"
                   Panel.ZIndex="100">
-                <Border Width="540"
+                <Border Width="560"
                         VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         Background="{StaticResource SurfaceBrush}"
@@ -1384,7 +1410,21 @@
 
                         <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Система, автозапуск и фоновый режим (Трей)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>
+                                <TextBlock Text="Система, автозапуск и стартовый профиль" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="220"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Профиль при запуске программы:" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    <ComboBox x:Name="StartupProfileComboBox"
+                                              Grid.Column="1"
+                                              ItemsSource="{Binding StartupProfileOptions}"
+                                              SelectedItem="{Binding SelectedStartupProfileOption, Mode=TwoWay}"
+                                              DisplayMemberPath="Name"/>
+                                </Grid>
+
                                 <CheckBox x:Name="MinimizeToTrayCheckBox"
                                           Content="Сворачивать в системный трей (экономичный фоновый режим) при закрытии окна (✕)"
                                           IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}"
@@ -1405,7 +1445,7 @@
                             <StackPanel>
                                 <TextBlock Text="Аудиодвижок и защита буферов" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>
                                 <CheckBox x:Name="XrunProtectionCheckBox"
-                                          Content="Защита от переполнений и опустошений (XRun Guard + плавный PLC кроссфейд)"
+                                          Content="Защита от XRun + адаптивная компенсация дрейфа кварца (ASRC + PLC)"
                                           IsChecked="{Binding EnableXrunProtection, Mode=TwoWay}"
                                           Margin="0,0,0,8"/>
                                 <CheckBox Content="Использовать монопольный режим WASAPI (Exclusive Mode) по умолчанию"
@@ -1446,6 +1486,197 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <!-- 4. PROFILES / PRESETS MANAGER MODAL OVERLAY -->
+            <Grid x:Name="ProfilesModalOverlay"
+                  Background="#B3000000"
+                  Visibility="{Binding IsProfilesManagerOpen, Converter={StaticResource BooleanToVisibilityConverter}}"
+                  Panel.ZIndex="105">
+                <Border Width="680"
+                        MaxHeight="640"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Background="{StaticResource SurfaceBrush}"
+                        BorderBrush="{StaticResource AccentCyanBrush}"
+                        BorderThickness="1.5"
+                        CornerRadius="10"
+                        Padding="22">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="24" ShadowDepth="8" Direction="270" Opacity="0.7" Color="#000000"/>
+                    </Border.Effect>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Modal Header -->
+                        <Grid Grid.Row="0" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="📁 УПРАВЛЕНИЕ ПРОФИЛЯМИ И ПРЕСЕТАМИ"
+                                           FontSize="15" FontWeight="Bold"
+                                           Foreground="{StaticResource AccentCyanBrush}"/>
+                                <TextBlock Text="Создавайте отдельные схемы маршрутизации, переключайтесь между ними и назначайте профиль для запуска при старте."
+                                           FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Button Content="✕"
+                                    Command="{Binding CloseProfilesManagerCommand}"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Width="26" Height="26" Padding="0"
+                                    Background="Transparent" BorderThickness="0"
+                                    Foreground="{StaticResource TextSecondaryBrush}"/>
+                        </Grid>
+
+                        <!-- Create New Profile Bar -->
+                        <Border Grid.Row="1" Background="{StaticResource CardBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="NewProfileNameTextBox"
+                                         Grid.Column="0"
+                                         Text="{Binding NewProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Введите имя нового профиля (например: Стрим, Игры, Наушники + Колонки)"
+                                         Height="30" Padding="8,5" FontSize="12" Margin="0,0,8,0"/>
+                                <Button Grid.Column="1"
+                                        Content="➕ Сохранить текущую схему"
+                                        Command="{Binding CreateProfileFromCurrentCommand}"
+                                        Background="{StaticResource AccentCyanBrush}" Foreground="#000000" FontWeight="Bold"
+                                        Margin="0,0,6,0"/>
+                                <Button Grid.Column="2"
+                                        Content="📄 Из шаблона"
+                                        ToolTip="Создать новый профиль на основе стартового шаблона"
+                                        Command="{Binding CreateTemplateProfileCommand}"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Saved Profiles List -->
+                        <Border Grid.Row="2" Background="#141418" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="6" Margin="0,0,0,12">
+                            <ListBox x:Name="ProfilesListBox"
+                                     ItemsSource="{Binding Profiles}"
+                                     SelectedItem="{Binding ManagedSelectedProfile, Mode=TwoWay}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Margin" Value="0,2"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border x:Name="ItemBorder"
+                                                            Background="#1E1E26"
+                                                            BorderBrush="#2E2E3A"
+                                                            BorderThickness="1"
+                                                            CornerRadius="6"
+                                                            Padding="10,8">
+                                                        <ContentPresenter/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="ItemBorder" Property="Background" Value="#252530"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="ItemBorder" Property="Background" Value="#1E293B"/>
+                                                            <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#00D2FF"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type svc:AudioProfileInfo}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                                                    <Border Background="#1C2E2A" BorderBrush="{StaticResource AccentEmeraldBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="8,0,0,0"
+                                                            Visibility="{Binding IsStartupProfile, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                        <TextBlock Text="★ АВТОЗАПУСК" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}"/>
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding UpdatedAtText}" FontSize="10.5" Foreground="#A1A1B5" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="▶ Загрузить"
+                                                        Command="{Binding DataContext.LoadProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Padding="8,4" FontSize="11" Margin="0,0,4,0"/>
+                                                <Button Content="💾 Обновить"
+                                                        ToolTip="Перезаписать этот профиль текущей открытой схемой"
+                                                        Command="{Binding DataContext.UpdateProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Padding="8,4" FontSize="11" Margin="0,0,4,0"/>
+                                                <Button Content="★ Старт"
+                                                        ToolTip="Назначить / снять профиль для автоматической загрузки при запуске программы"
+                                                        Command="{Binding DataContext.SetStartupProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Padding="8,4" FontSize="11" Margin="0,0,4,0"/>
+                                                <Button Content="📋"
+                                                        ToolTip="Дублировать профиль"
+                                                        Command="{Binding DataContext.DuplicateProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Padding="7,4" FontSize="11" Margin="0,0,4,0"/>
+                                                <Button Content="🗑"
+                                                        ToolTip="Удалить профиль"
+                                                        Command="{Binding DataContext.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"
+                                                        Padding="7,4" FontSize="11"
+                                                        Background="#3F1D1D" Foreground="#EF4444"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+
+                        <!-- Rename Selected Profile & Startup Selector -->
+                        <Border Grid.Row="3" Background="{StaticResource CardBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Переименовать выбранный:" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0"/>
+                                <TextBox Grid.Column="1"
+                                         Text="{Binding RenameProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Height="28" Padding="8,4" FontSize="11.5" Margin="0,0,8,0"/>
+                                <Button Grid.Column="2" Content="✏ Переименовать" Command="{Binding RenameProfileCommand}" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
+                                <Button Grid.Column="3" Content="Сбросить автостарт" ToolTip="Использовать стартовый шаблон при запуске" Command="{Binding ClearStartupProfileCommand}" Padding="10,4" FontSize="11.5"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Footer Actions: Export/Import JSON & Close -->
+                        <Grid Grid.Row="4">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                <Button Content="📤 Экспорт JSON" ToolTip="Сохранить текущую схему в routing_preset.json" Command="{Binding SavePresetToFileCommand}" Margin="0,0,6,0"/>
+                                <Button Content="📥 Импорт JSON" ToolTip="Загрузить схему из routing_preset.json" Command="{Binding LoadPresetFromFileCommand}"/>
+                            </StackPanel>
+                            <Button Content="Закрыть"
+                                    Command="{Binding CloseProfilesManagerCommand}"
+                                    HorizontalAlignment="Right"
+                                    Background="{StaticResource AccentCyanBrush}" Foreground="#000000" FontWeight="Bold"
+                                    Padding="18,6"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- BOTTOM STATUS BAR -->
@@ -1459,6 +1690,9 @@
                 <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Профиль: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ActiveProfileDisplayName}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentCyanBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+
                     <TextBlock Text="Защита XRun: " FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                     <TextBlock Text="АКТИВНА" FontSize="11" FontWeight="Bold" Foreground="{StaticResource AccentEmeraldBrush}" Margin="0,0,12,0" VerticalAlignment="Center"
                                Visibility="{Binding EnableXrunProtection, Converter={StaticResource BooleanToVisibilityConverter}}"/>

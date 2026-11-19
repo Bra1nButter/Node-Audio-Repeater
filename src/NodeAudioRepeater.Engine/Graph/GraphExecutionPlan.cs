@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Engine.Graph.Steps;
 
@@ -20,6 +21,9 @@ public sealed class GraphExecutionPlan : IDisposable
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _captureBuffers;
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _renderBuffers;
     private readonly IReadOnlyDictionary<string, VolumeStep> _nodeVolumeSteps;
+    private readonly IReadOnlyDictionary<string, CaptureStep> _captureSteps;
+    private readonly LockFreeSpscRingBuffer<float>[] _allCaptureBuffers;
+    private readonly LockFreeSpscRingBuffer<float>[] _allRenderBuffers;
 
     private bool _disposed;
 
@@ -38,7 +42,8 @@ public sealed class GraphExecutionPlan : IDisposable
         IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> renderBuffers,
         List<IDisposable> ownedDisposables,
         IReadOnlyDictionary<string, ISincResampler>? resamplers = null,
-        IReadOnlyDictionary<string, VolumeStep>? nodeVolumeSteps = null)
+        IReadOnlyDictionary<string, VolumeStep>? nodeVolumeSteps = null,
+        IReadOnlyDictionary<string, CaptureStep>? captureSteps = null)
     {
         Generation = generation;
         CompiledAt = DateTimeOffset.UtcNow;
@@ -51,6 +56,9 @@ public sealed class GraphExecutionPlan : IDisposable
         _renderBuffers = renderBuffers ?? new Dictionary<string, LockFreeSpscRingBuffer<float>>();
         _ownedDisposables = ownedDisposables ?? [];
         _nodeVolumeSteps = nodeVolumeSteps ?? new Dictionary<string, VolumeStep>();
+        _captureSteps = captureSteps ?? new Dictionary<string, CaptureStep>();
+        _allCaptureBuffers = _captureBuffers.Values.ToArray();
+        _allRenderBuffers = _renderBuffers.Values.ToArray();
     }
 
     public void Execute(int frameCount, float deltaSeconds = 0.001f)
@@ -67,6 +75,49 @@ public sealed class GraphExecutionPlan : IDisposable
         }
 
         _context.SampleTimeFrames += frameCount;
+    }
+
+    public void NotifyCapturePacket(string nodeId, int frameCount)
+    {
+        if (_captureSteps.TryGetValue(nodeId, out var step))
+        {
+            step.NotifyCapturePacket(frameCount);
+        }
+    }
+
+    public void GetTotalXrunCounts(out long underruns, out long overruns)
+    {
+        long u = 0;
+        long o = 0;
+
+        for (int i = 0; i < _allCaptureBuffers.Length; i++)
+        {
+            var buf = _allCaptureBuffers[i];
+            u += buf.UnderrunCount;
+            o += buf.OverrunCount;
+        }
+
+        for (int i = 0; i < _allRenderBuffers.Length; i++)
+        {
+            var buf = _allRenderBuffers[i];
+            u += buf.UnderrunCount;
+            o += buf.OverrunCount;
+        }
+
+        underruns = u;
+        overruns = o;
+    }
+
+    public void ResetAllXrunCounters()
+    {
+        for (int i = 0; i < _allCaptureBuffers.Length; i++)
+        {
+            _allCaptureBuffers[i].ResetCounters();
+        }
+        for (int i = 0; i < _allRenderBuffers.Length; i++)
+        {
+            _allRenderBuffers[i].ResetCounters();
+        }
     }
 
     public bool TrySetVolume(string entityId, float volume)

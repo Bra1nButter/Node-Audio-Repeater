@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Windows.Threading;
 using NodeAudioRepeater.App.Services;
@@ -17,7 +18,7 @@ public enum AppViewMode
 
 /// <summary>
 /// Primary ViewModel for Node Audio Repeater backed by AudioRoutingStateStore (Single Source of Truth).
-/// Supports glitch-free Background Tray Mode and 30-step Undo/Redo history.
+/// Supports multi-profile management with configurable startup profile, 30-step Undo/Redo, and Background Tray Mode.
 /// </summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
@@ -42,6 +43,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private readonly StringDslService _dslService;
     private readonly PresetManager _presetManager;
     private readonly AppSettingsService _settingsService;
+    private readonly ProfileLibraryService _profileLibrary;
     private readonly DispatcherTimer _meterTimer;
 
     private AppViewMode _currentViewMode = AppViewMode.NodeGraph;
@@ -59,6 +61,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _isInteractiveDragging;
     private bool _isRestoringHistory;
     private bool _suppressUndoRecording;
+    private bool _isSyncingProfiles;
     private string? _pendingUndoCoalesceKey;
     private bool _hasUnappliedDslEdits;
     private bool _disposed;
@@ -74,6 +77,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _showMinimap = true;
 
     private bool _isSettingsOpen;
+    private bool _isProfilesManagerOpen;
     private bool _autoStartWithWindows;
     private bool _autoStartEngineOnLaunch;
     private bool _startMinimized;
@@ -81,6 +85,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     private bool _enableXrunProtection = true;
     private bool _enableExclusiveModeByDefault;
     private bool _autoCreateRepeaterOnDirectConnect = true;
+
+    private string? _activeProfileId;
+    private string? _startupProfileId;
+    private string? _startupProfileName;
+    private AudioProfileInfo? _selectedProfile;
+    private AudioProfileInfo? _managedSelectedProfile;
+    private AudioProfileInfo? _selectedStartupProfileOption;
+    private string _newProfileName = string.Empty;
+    private string _renameProfileName = string.Empty;
 
     private NodeViewModel? _selectedNewRouteSource;
     private NodeViewModel? _selectedNewRouteTarget;
@@ -91,11 +104,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     public AudioRoutingStateStore StateStore => _stateStore;
     public UndoRedoService UndoRedo => _undoRedo;
+    public ProfileLibraryService ProfileLibrary => _profileLibrary;
     public ObservableCollection<NodeViewModel> Nodes { get; } = [];
     public ObservableCollection<ConnectionViewModel> Connections { get; } = [];
     public ObservableCollection<RouteRowViewModel> RouteRows { get; } = [];
     public ObservableCollection<AudioDeviceInfo> AvailableCaptureDevices { get; } = [];
     public ObservableCollection<AudioDeviceInfo> AvailableRenderDevices { get; } = [];
+    public ObservableCollection<AudioProfileInfo> Profiles { get; } = [];
+    public ObservableCollection<AudioProfileInfo> StartupProfileOptions { get; } = [];
 
     public DesktopAudioService AudioService => _audioService;
     public AppSettingsService SettingsService => _settingsService;
@@ -111,6 +127,80 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public bool CanRedo => _undoRedo.CanRedo;
     public int UndoCount => _undoRedo.UndoCount;
     public int RedoCount => _undoRedo.RedoCount;
+
+    public string? ActiveProfileId => _activeProfileId;
+    public string ActiveProfileDisplayName => _selectedProfile?.Name ?? "Шаблон (без профиля)";
+    public string? StartupProfileId => _startupProfileId;
+
+    public bool IsProfilesManagerOpen
+    {
+        get => _isProfilesManagerOpen;
+        set
+        {
+            if (SetProperty(ref _isProfilesManagerOpen, value) && value)
+            {
+                RefreshProfiles();
+            }
+        }
+    }
+
+    public string NewProfileName
+    {
+        get => _newProfileName;
+        set => SetProperty(ref _newProfileName, value ?? string.Empty);
+    }
+
+    public string RenameProfileName
+    {
+        get => _renameProfileName;
+        set => SetProperty(ref _renameProfileName, value ?? string.Empty);
+    }
+
+    public AudioProfileInfo? SelectedProfile
+    {
+        get => _selectedProfile;
+        set
+        {
+            if (_isSyncingProfiles)
+                return;
+
+            if (SetProperty(ref _selectedProfile, value))
+            {
+                OnPropertyChanged(nameof(ActiveProfileDisplayName));
+                if (value != null && !string.Equals(value.Id, _activeProfileId, StringComparison.OrdinalIgnoreCase))
+                {
+                    LoadProfileById(value.Id);
+                }
+            }
+        }
+    }
+
+    public AudioProfileInfo? ManagedSelectedProfile
+    {
+        get => _managedSelectedProfile;
+        set
+        {
+            if (SetProperty(ref _managedSelectedProfile, value))
+            {
+                RenameProfileName = value?.Name ?? string.Empty;
+            }
+        }
+    }
+
+    public AudioProfileInfo? SelectedStartupProfileOption
+    {
+        get => _selectedStartupProfileOption;
+        set
+        {
+            if (_isSyncingProfiles || value == null)
+                return;
+
+            if (SetProperty(ref _selectedStartupProfileOption, value))
+            {
+                SetStartupProfile(value.IsDefaultTemplateOption ? null : value.Id);
+            }
+        }
+    }
 
     public bool IsInBackgroundTrayMode
     {
@@ -176,7 +266,13 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public bool IsSettingsOpen
     {
         get => _isSettingsOpen;
-        set => SetProperty(ref _isSettingsOpen, value);
+        set
+        {
+            if (SetProperty(ref _isSettingsOpen, value) && value)
+            {
+                RefreshProfiles();
+            }
+        }
     }
 
     public bool AutoStartWithWindows
@@ -408,16 +504,35 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public RelayCommand UndoCommand { get; }
     public RelayCommand RedoCommand { get; }
 
+    public RelayCommand OpenProfilesManagerCommand { get; }
+    public RelayCommand CloseProfilesManagerCommand { get; }
+    public RelayCommand SaveCurrentProfileCommand { get; }
+    public RelayCommand CreateProfileFromCurrentCommand { get; }
+    public RelayCommand CreateTemplateProfileCommand { get; }
+    public RelayCommand LoadProfileCommand { get; }
+    public RelayCommand UpdateProfileCommand { get; }
+    public RelayCommand RenameProfileCommand { get; }
+    public RelayCommand DuplicateProfileCommand { get; }
+    public RelayCommand DeleteProfileCommand { get; }
+    public RelayCommand SetStartupProfileCommand { get; }
+    public RelayCommand ClearStartupProfileCommand { get; }
+
     public MainViewModel(
         DesktopAudioService? audioService = null,
         StringDslService? dslService = null,
-        AppSettingsService? settingsService = null)
+        AppSettingsService? settingsService = null,
+        ProfileLibraryService? profileLibraryService = null)
     {
         _ownsAudioService = audioService == null;
         _audioService = audioService ?? new DesktopAudioService();
         _dslService = dslService ?? new StringDslService();
         _settingsService = settingsService ?? new AppSettingsService();
         _presetManager = new PresetManager(_audioService.DeviceEnumerator);
+
+        string profilesDir = Path.Combine(
+            Path.GetDirectoryName(_settingsService.SettingsFilePath) ?? Environment.CurrentDirectory,
+            "Profiles");
+        _profileLibrary = profileLibraryService ?? new ProfileLibraryService(_presetManager, profilesDir);
 
         _stateStore.StateChanged += (_, kind) =>
         {
@@ -464,7 +579,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         DeleteSelectedCommand = new RelayCommand(DeleteSelected);
         ClearGraphCommand = new RelayCommand(ClearGraph);
         ApplyDslCommand = new RelayCommand(ApplyDslText);
-        LoadDefaultTemplateCommand = new RelayCommand(LoadDefaultTemplate);
+        LoadDefaultTemplateCommand = new RelayCommand(() =>
+        {
+            SetActiveProfileSelection(null);
+            LoadDefaultTemplate();
+        });
         RefreshDevicesCommand = new RelayCommand(RefreshDevices);
         SavePresetToFileCommand = new RelayCommand(param =>
         {
@@ -507,18 +626,67 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             StatusMessage = "Счетчики XRun и индикаторы клиппинга сброшены.";
         });
         MinimizeToTrayCommand = new RelayCommand(() => OnMinimizeToTrayRequested?.Invoke());
-        UndoCommand = new RelayCommand(() => Undo(), () => CanUndo);
-        RedoCommand = new RelayCommand(() => Redo(), () => CanRedo);
+        UndoCommand = new RelayCommand(() => _ = Undo(), () => CanUndo);
+        RedoCommand = new RelayCommand(() => _ = Redo(), () => CanRedo);
+
+        OpenProfilesManagerCommand = new RelayCommand(() => IsProfilesManagerOpen = true);
+        CloseProfilesManagerCommand = new RelayCommand(() => IsProfilesManagerOpen = false);
+        SaveCurrentProfileCommand = new RelayCommand(() => _ = SaveCurrentProfile());
+        CreateProfileFromCurrentCommand = new RelayCommand(() => _ = CreateProfileFromCurrent(NewProfileName));
+        CreateTemplateProfileCommand = new RelayCommand(() => _ = CreateTemplateProfile(NewProfileName));
+        LoadProfileCommand = new RelayCommand(param =>
+        {
+            if (param is AudioProfileInfo info) LoadProfileById(info.Id);
+            else if (param is string id) LoadProfileById(id);
+            else if (ManagedSelectedProfile != null) LoadProfileById(ManagedSelectedProfile.Id);
+        });
+        UpdateProfileCommand = new RelayCommand(param =>
+        {
+            if (param is AudioProfileInfo info) SaveCurrentToProfile(info.Id, info.Name);
+            else if (ManagedSelectedProfile != null) SaveCurrentToProfile(ManagedSelectedProfile.Id, ManagedSelectedProfile.Name);
+        });
+        RenameProfileCommand = new RelayCommand(() =>
+        {
+            if (ManagedSelectedProfile != null)
+            {
+                RenameProfile(ManagedSelectedProfile.Id, RenameProfileName);
+            }
+        });
+        DuplicateProfileCommand = new RelayCommand(param =>
+        {
+            if (param is AudioProfileInfo info) DuplicateProfile(info.Id);
+            else if (ManagedSelectedProfile != null) DuplicateProfile(ManagedSelectedProfile.Id);
+        });
+        DeleteProfileCommand = new RelayCommand(param =>
+        {
+            if (param is AudioProfileInfo info) DeleteProfile(info.Id);
+            else if (ManagedSelectedProfile != null) DeleteProfile(ManagedSelectedProfile.Id);
+        });
+        SetStartupProfileCommand = new RelayCommand(param =>
+        {
+            string? targetId = param is AudioProfileInfo info
+                ? info.Id
+                : (param as string ?? ManagedSelectedProfile?.Id);
+            if (!string.IsNullOrWhiteSpace(targetId))
+            {
+                if (string.Equals(_startupProfileId, targetId, StringComparison.OrdinalIgnoreCase))
+                    SetStartupProfile(null);
+                else
+                    SetStartupProfile(targetId);
+            }
+        });
+        ClearStartupProfileCommand = new RelayCommand(() => SetStartupProfile(null));
 
         LoadAppSettings();
         SubscribeToDeviceEvents();
         RefreshDevices();
-        LoadDefaultTemplate();
+        RefreshProfiles();
+        LoadStartupProfileOrDefault();
         InitializeUndoHistory();
 
         _meterTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
-            Interval = TimeSpan.FromMilliseconds(25)
+            Interval = TimeSpan.FromMilliseconds(33)
         };
         _meterTimer.Tick += OnMeterTick;
         _meterTimer.Start();
@@ -538,7 +706,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         if (!_isInBackgroundTrayMode) return;
         IsInBackgroundTrayMode = false;
 
-        _meterTimer.Interval = TimeSpan.FromMilliseconds(25);
+        _meterTimer.Interval = TimeSpan.FromMilliseconds(33);
         UpdateNodeTelemetry();
     }
 
