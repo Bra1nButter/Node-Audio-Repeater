@@ -15,7 +15,7 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Hardware audio device enumerator and hotplug monitor utilizing Windows Core Audio (MMDevice API).
-/// Reads authentic Windows system format from PKEY_AudioEngine_DeviceFormat in PropertyStore.
+/// Reads authentic Windows system format from PKEY_AudioEngine_DeviceFormat reconciled with live Shared MixFormat.
 /// </summary>
 public sealed class DeviceEnumerator : IAudioDeviceEnumerator
 {
@@ -23,9 +23,7 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
     private const int AUDCLNT_E_DEVICE_IN_USE = unchecked((int)0x8889000A);
     private const int E_NOTFOUND = unchecked((int)0x80070490);
 
-    // PKEY_AudioEngine_DeviceFormat: {f19f064d-082c-4e27-bc73-6882a1bb8e4c}, 0
     private static readonly PropertyKey PkeyAudioEngineDeviceFormat = new(new Guid(0xf19f064d, 0x082c, 0x4e27, 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c), 0);
-    // PKEY_AudioEngine_OEMFormat: {e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04}, 3
     private static readonly PropertyKey PkeyAudioEngineOemFormat = new(new Guid(0xe4870e26, 0x3cc5, 0x4cd2, 0xba, 0x46, 0xca, 0x0a, 0x9a, 0x70, 0xed, 0x04), 3);
 
     private readonly MMDeviceEnumerator _enumerator;
@@ -153,13 +151,34 @@ public sealed class DeviceEnumerator : IAudioDeviceEnumerator
         return _enumerator.GetDevice(deviceId);
     }
 
+    public void ClearCache() => _deviceCache.Clear();
+
     private AudioDeviceInfo GetOrCreateDeviceInfo(MMDevice dev, bool isCapture)
     {
         return _deviceCache.GetOrAdd(dev.ID, id =>
         {
             using var audioClient = dev.CreateAudioClient();
             var mixFormat = audioClient.MixFormat;
-            var systemFormat = TryReadSystemPropertyFormat(dev) ?? ConvertWaveFormat(mixFormat);
+            var propFormat = TryReadSystemPropertyFormat(dev);
+
+            AudioFormat systemFormat;
+            if (propFormat != null)
+            {
+                if (mixFormat != null &&
+                    (propFormat.SampleRate != mixFormat.SampleRate || propFormat.Channels != mixFormat.Channels))
+                {
+                    systemFormat = new AudioFormat(mixFormat.SampleRate, propFormat.BitDepth, mixFormat.Channels, propFormat.Encoding);
+                }
+                else
+                {
+                    systemFormat = propFormat;
+                }
+            }
+            else
+            {
+                systemFormat = ConvertWaveFormat(mixFormat);
+            }
+
             bool exclusiveSupported = DetermineExclusiveSupport(audioClient, mixFormat);
 
             return new AudioDeviceInfo(

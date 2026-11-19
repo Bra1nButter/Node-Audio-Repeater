@@ -82,6 +82,7 @@ public sealed partial class AudioGraphEngine
             var plan = _coordinator.ActivePlan;
             plan?.GetCaptureBuffer(nodeId)?.Reset();
             plan?.GetRenderBuffer(nodeId)?.Reset();
+            plan?.GetRenderAdapter(nodeId)?.Reset();
 
             if (_activeClients.TryRemove(nodeId, out var client))
             {

@@ -86,9 +86,10 @@ public sealed partial class WasapiStreamClient
                                 _hardwareFormat.Encoding);
                         }
 
+                        Span<float> streamSpan;
                         if (hwChannels == targetChannels)
                         {
-                            _callback?.Invoke(hwSpan, numFramesRead, targetChannels);
+                            streamSpan = hwSpan;
                         }
                         else
                         {
@@ -99,7 +100,27 @@ public sealed partial class WasapiStreamClient
                             }
                             Span<float> outSpan = _channelAdaptBuffer.AsSpan(0, targetFloats);
                             AdaptChannels(hwSpan, outSpan, numFramesRead, hwChannels, targetChannels);
-                            _callback?.Invoke(outSpan, numFramesRead, targetChannels);
+                            streamSpan = outSpan;
+                        }
+
+                        if (_hwRateAdapter == null)
+                        {
+                            _callback?.Invoke(streamSpan, numFramesRead, targetChannels);
+                        }
+                        else
+                        {
+                            int expectedOut = Math.Max(1, (int)Math.Ceiling(numFramesRead * ((double)_streamFormat.SampleRate / _hardwareFormat.SampleRate)) + 16);
+                            int outFloats = expectedOut * targetChannels;
+                            if (_rateAdaptBuffer == null || _rateAdaptBuffer.Length < outFloats)
+                            {
+                                _rateAdaptBuffer = new float[outFloats * 2];
+                            }
+                            Span<float> resampled = _rateAdaptBuffer.AsSpan(0, outFloats);
+                            _hwRateAdapter.ProcessInterleaved(streamSpan, resampled, out _, out int produced);
+                            if (produced > 0)
+                            {
+                                _callback?.Invoke(resampled.Slice(0, produced * targetChannels), produced, targetChannels);
+                            }
                         }
                     }
                     finally
@@ -166,9 +187,6 @@ public sealed partial class WasapiStreamClient
             int streamChannels = _streamFormat.Channels;
             bool isExclusive = audioClient.IsExclusive;
 
-            // Prefill the complete WASAPI endpoint buffer on startup in BOTH Exclusive and Shared modes.
-            // Prevents a large first-callback burst in Shared Mode (totalBufferFrames - padding)
-            // that would otherwise drain the capture ring buffer dry at buffer sizes <= 512.
             int prefillFrames = totalBufferFrames;
             if (prefillFrames > 0)
             {
@@ -227,7 +245,31 @@ public sealed partial class WasapiStreamClient
                     Span<float> streamSpan = _conversionBuffer.AsSpan(0, streamFloats);
                     streamSpan.Clear();
 
-                    _callback?.Invoke(streamSpan, framesToWrite, streamChannels);
+                    if (_hwRateAdapter == null)
+                    {
+                        _callback?.Invoke(streamSpan, framesToWrite, streamChannels);
+                    }
+                    else
+                    {
+                        double exactStreamFrames = framesToWrite * ((double)_streamFormat.SampleRate / _hardwareFormat.SampleRate) + _renderRateRemainder;
+                        int streamFramesToPull = Math.Max(1, (int)Math.Round(exactStreamFrames));
+                        _renderRateRemainder = Math.Clamp(exactStreamFrames - streamFramesToPull, -1.0, 1.0);
+
+                        int pullFloats = streamFramesToPull * streamChannels;
+                        if (_rateAdaptBuffer == null || _rateAdaptBuffer.Length < pullFloats)
+                        {
+                            _rateAdaptBuffer = new float[pullFloats * 2];
+                        }
+                        Span<float> pullSpan = _rateAdaptBuffer.AsSpan(0, pullFloats);
+                        pullSpan.Clear();
+                        _callback?.Invoke(pullSpan, streamFramesToPull, streamChannels);
+
+                        _hwRateAdapter.ProcessInterleaved(pullSpan, streamSpan, out _, out int produced);
+                        if (produced < framesToWrite)
+                        {
+                            streamSpan.Slice(produced * streamChannels).Clear();
+                        }
+                    }
 
                     if (streamChannels == hwChannels)
                     {

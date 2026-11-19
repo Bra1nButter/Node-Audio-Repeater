@@ -10,7 +10,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 
 /// <summary>
 /// Compiles the mutable AudioRoutingGraphModel into an immutable GraphExecutionPlan.
-/// Allocates ring buffers and scratch slots ONLY for active/connected nodes to keep RAM low.
+/// Allocates rate-scaled ring buffers, CaptureSteps, and RenderOutputClockAdapters ONLY for active/connected nodes.
 /// </summary>
 public sealed partial class RcuPlanCompiler
 {
@@ -53,7 +53,8 @@ public sealed partial class RcuPlanCompiler
 
         var connectedOutNode = activeNodes
             .OfType<OutputDeviceNode>()
-            .FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
+            .FirstOrDefault(n => !n.IsMuted && graph.GetIncomingLinks(n.Id).Any())
+            ?? activeNodes.OfType<OutputDeviceNode>().FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
             ?? activeNodes.OfType<OutputDeviceNode>().FirstOrDefault();
 
         int masterSampleRate = (connectedOutNode != null && resolvedNodeFormats.TryGetValue(connectedOutNode.Id, out var masterOutFmt))
@@ -78,6 +79,7 @@ public sealed partial class RcuPlanCompiler
         var renderBuffers = new Dictionary<string, LockFreeSpscRingBuffer<float>>(StringComparer.OrdinalIgnoreCase);
         var nodeVolumeSteps = new Dictionary<string, VolumeStep>(StringComparer.OrdinalIgnoreCase);
         var captureSteps = new Dictionary<string, CaptureStep>(StringComparer.OrdinalIgnoreCase);
+        var renderAdapters = new Dictionary<string, RenderOutputClockAdapter>(StringComparer.OrdinalIgnoreCase);
 
         int currentSlot = 0;
         var nodeOutputSlots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -85,7 +87,8 @@ public sealed partial class RcuPlanCompiler
         foreach (var node in activeNodes.OfType<InputDeviceNode>())
         {
             var inFormat = resolvedNodeFormats[node.Id];
-            int requiredCapCapacity = Math.Max(safeBufferFrames * 16, 8192) * inFormat.Channels;
+            int minCapFrames = Math.Max(8192, (int)Math.Ceiling(inFormat.SampleRate * 0.17));
+            int requiredCapCapacity = Math.Max(safeBufferFrames * 16, minCapFrames) * inFormat.Channels;
             var prevCapBuffer = previousPlan?.GetCaptureBuffer(node.Id);
             var ringBuffer = (prevCapBuffer != null &&
                               prevCapBuffer.Capacity >= requiredCapCapacity &&
@@ -240,7 +243,8 @@ public sealed partial class RcuPlanCompiler
 
             if (node is OutputDeviceNode outDevice)
             {
-                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, 8192) * nodeChannels;
+                int minRenFrames = Math.Max(8192, (int)Math.Ceiling(nodeSampleRate * 0.17));
+                int requiredRenCapacity = Math.Max(safeBufferFrames * 16, minRenFrames) * nodeChannels;
                 var prevRenBuffer = previousPlan?.GetRenderBuffer(outDevice.Id);
                 var renderRingBuffer = (prevRenBuffer != null &&
                                         prevRenBuffer.Capacity >= requiredRenCapacity &&
@@ -249,6 +253,16 @@ public sealed partial class RcuPlanCompiler
                     : new LockFreeSpscRingBuffer<float>(requiredRenCapacity, nodeChannels);
 
                 renderBuffers[outDevice.Id] = renderRingBuffer;
+                renderAdapters[outDevice.Id] = new RenderOutputClockAdapter(
+                    outDevice.Name,
+                    renderRingBuffer,
+                    nodeChannels,
+                    nodeSampleRate,
+                    masterSampleRate)
+                {
+                    EnableDriftCompensation = EnableXrunProtection
+                };
+
                 steps.Add(new RenderStep(outDevice.Name, renderRingBuffer, targetMixSlot, nodeChannels)
                 {
                     EnableXrunProtection = EnableXrunProtection
@@ -270,6 +284,8 @@ public sealed partial class RcuPlanCompiler
             ownedDisposables,
             resamplers,
             nodeVolumeSteps,
-            captureSteps);
+            captureSteps,
+            masterSampleRate,
+            renderAdapters);
     }
 }

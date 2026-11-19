@@ -8,10 +8,9 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 /// Features:
 /// - Rate-proportional consumption when nodeSampleRate != masterSampleRate;
 /// - Bit-exact 1:1 zero-overhead fast path when clocks are synchronized;
-/// - Jitter-cushion priming after startup/underrun to absorb Shared Mode capture/render phase beats (e.g. 480 vs 512);
-/// - Phase-continuous 4-point Cubic Catmull-Rom micro-ASRC (+-2500 ppm) with PI watermark tracking
-///   to eliminate periodic crystal clock drift glitches between independent Capture & Render devices at <= 512 frames;
-/// - Smooth PLC decay and clean post-underrun ramp-in.
+/// - Clean startup & time-bounded post-underrun priming adapted to mixed hardware/virtual periods (e.g. 2.67ms vs 3..10ms VAC/Voicemod);
+/// - Critically-damped, time-scaled PI watermark regulator driving a phase-continuous 4-point Cubic Catmull-Rom micro-ASRC (+-2500 ppm);
+/// - Smooth PLC decay, crossfaded emergency backlog trim, and clean 32-frame ramp-in.
 /// </summary>
 public sealed class CaptureStep : IGraphExecutionStep
 {
@@ -29,17 +28,23 @@ public sealed class CaptureStep : IGraphExecutionStep
     private double _currentDriftRatio = 1.0;
     private double _driftIntegrator;
     private double _filteredFillFrames = -1.0;
+
     private int _observedCapturePacketFrames;
+    private int _hardwarePeriodFrames;
+    private int _isLiveHardwareStream;
     private int _continuousBlocks;
-    private int _underrunPrimeWaits;
+    private int _primeElapsedFrames;
 
     private double _frameRemainder;
+    private bool _isStartupPriming;
+    private bool _hasDeliveredAudio;
     private bool _wasInUnderrun;
 
     public string StepName { get; }
     public bool EnableXrunProtection { get; set; } = true;
     public bool EnableDriftCompensation { get; set; } = true;
     public double CurrentDriftRatio => _currentDriftRatio;
+    public int EffectivePeriodFrames => Math.Max(Volatile.Read(ref _hardwarePeriodFrames), Volatile.Read(ref _observedCapturePacketFrames));
 
     public CaptureStep(
         string nodeName,
@@ -60,15 +65,45 @@ public sealed class CaptureStep : IGraphExecutionStep
         _asrcBuffer = new float[2048 * _channels];
     }
 
+    /// <summary>
+    /// Configures the actual negotiated WASAPI capture period so startup priming and PI target fill
+    /// accurately absorb the endpoint's burst cadence from frame 1.
+    /// </summary>
+    public void SetHardwarePeriodFrames(int periodFrames)
+    {
+        if (periodFrames > 0)
+        {
+            Volatile.Write(ref _hardwarePeriodFrames, periodFrames);
+            Volatile.Write(ref _isLiveHardwareStream, 1);
+            if (!_hasDeliveredAudio)
+            {
+                _isStartupPriming = true;
+            }
+        }
+    }
+
     public void NotifyCapturePacket(int packetFrames)
     {
-        if (packetFrames > 0)
+        if (packetFrames <= 0) return;
+
+        // Clamp transient OS stall bursts (> 25 ms) so a single hiccup never bloats latency permanently.
+        int maxReasonable = Math.Max(256, _nodeSampleRate / 40);
+        int clamped = Math.Min(packetFrames, maxReasonable);
+        int current = Volatile.Read(ref _observedCapturePacketFrames);
+
+        if (current == 0)
         {
-            int current = Volatile.Read(ref _observedCapturePacketFrames);
-            if (current == 0 || packetFrames > current)
-            {
-                Volatile.Write(ref _observedCapturePacketFrames, packetFrames);
-            }
+            Volatile.Write(ref _observedCapturePacketFrames, clamped);
+        }
+        else if (clamped >= current)
+        {
+            int next = (int)Math.Ceiling((current * 0.5) + (clamped * 0.5));
+            Volatile.Write(ref _observedCapturePacketFrames, next);
+        }
+        else
+        {
+            int next = Math.Max(clamped, (int)((current * 0.995) + (clamped * 0.005)));
+            Volatile.Write(ref _observedCapturePacketFrames, next);
         }
     }
 
@@ -83,7 +118,7 @@ public sealed class CaptureStep : IGraphExecutionStep
         {
             double exactFrames = context.FrameCount * ((double)_nodeSampleRate / _masterSampleRate) + _frameRemainder;
             frameCount = Math.Max(1, (int)Math.Round(exactFrames));
-            _frameRemainder = exactFrames - frameCount;
+            _frameRemainder = Math.Clamp(exactFrames - frameCount, -1.0, 1.0);
         }
 
         int maxAllowedFrames = context.Pool.SlotCapacityFloats / _channels;
@@ -97,32 +132,69 @@ public sealed class CaptureStep : IGraphExecutionStep
         int requiredFloats = frameCount * _channels;
         Span<float> dest = context.Pool.GetSlot(_outputSlot, requiredFloats);
 
-        // Clean post-underrun recovery with jitter-cushion priming on live WASAPI streams
-        // so phase beats between capture (e.g. 480f) and render (e.g. 512f/256f/128f) never starve the ring buffer.
-        if (EnableXrunProtection && _wasInUnderrun)
+        int maxRingFrames = _ringBuffer.Capacity / _channels;
+        bool isLive = Volatile.Read(ref _isLiveHardwareStream) != 0;
+        int observedPkt = Volatile.Read(ref _observedCapturePacketFrames);
+        int effectivePkt = Math.Max(EffectivePeriodFrames, frameCount);
+        int jitterFrames = Math.Max(64, (int)Math.Ceiling(_nodeSampleRate * 0.002)); // 2 ms safety floor
+
+        // 1. Clean startup priming for live WASAPI streams (avoids false startup underruns & builds initial sawtooth cushion).
+        if (EnableXrunProtection && _isStartupPriming && isLive)
         {
-            int observedPkt = Volatile.Read(ref _observedCapturePacketFrames);
-            int maxRingFrames = _ringBuffer.Capacity / _channels;
-            int primeCushionFrames = (observedPkt > 0 && _underrunPrimeWaits < 3)
-                ? Math.Min(maxRingFrames / 4, Math.Max(observedPkt, frameCount))
+            int primeCushion = Math.Min(maxRingFrames / 3, Math.Max(effectivePkt, jitterFrames));
+            int requiredToStartFloats = (frameCount + primeCushion) * _channels;
+            int maxStartupWaitFrames = Math.Max(effectivePkt * 4, _nodeSampleRate / 12); // ~83 ms ceiling
+
+            if (_ringBuffer.Count < requiredToStartFloats && _primeElapsedFrames < maxStartupWaitFrames)
+            {
+                _primeElapsedFrames += frameCount;
+                dest.Clear();
+                return;
+            }
+
+            _isStartupPriming = false;
+            _primeElapsedFrames = 0;
+
+            if (_ringBuffer.Count < requiredFloats && observedPkt == 0)
+            {
+                dest.Clear();
+                return;
+            }
+
+            // Smooth 32-frame ramp-in on first delivered block.
+            _wasInUnderrun = true;
+        }
+
+        // 2. Time-bounded post-underrun recovery priming (works reliably for 2.67ms render vs 3..10ms VAC/Voicemod capture).
+        if (EnableXrunProtection && _wasInUnderrun && _hasDeliveredAudio)
+        {
+            int primeCushion = (isLive || observedPkt > 0)
+                ? Math.Min(maxRingFrames / 3, Math.Max(effectivePkt, jitterFrames))
                 : 0;
-            int requiredToResumeFloats = (frameCount + primeCushionFrames) * _channels;
+            int requiredToResumeFloats = (frameCount + primeCushion) * _channels;
+            int maxResumeWaitFrames = Math.Max(effectivePkt * 3, _nodeSampleRate / 18); // ~55 ms ceiling
 
             if (_ringBuffer.Count < requiredToResumeFloats)
             {
-                if (observedPkt > 0)
+                if (primeCushion > 0 && _primeElapsedFrames < maxResumeWaitFrames)
                 {
-                    _underrunPrimeWaits++;
+                    _primeElapsedFrames += frameCount;
+                    FillPlcDecay(dest, 0, frameCount);
+                    return;
                 }
-                FillPlcDecay(dest, 0, frameCount);
-                return;
+
+                if (isLive && _ringBuffer.Count < requiredFloats)
+                {
+                    FillPlcDecay(dest, 0, frameCount);
+                    return;
+                }
             }
         }
 
         bool performedBacklogTrim = false;
         int crossfadeFrames = Math.Min(32, frameCount);
 
-        // Emergency hard backlog trim (e.g. after system sleep/wake or extreme stall > 75% capacity)
+        // 3. Emergency hard backlog trim (e.g. after system sleep/wake or extreme stall > 75% capacity).
         if (EnableXrunProtection)
         {
             int availableFloats = _ringBuffer.Count;
@@ -133,7 +205,8 @@ public sealed class CaptureStep : IGraphExecutionStep
                 Span<float> tailSpan = _crossfadeTail.AsSpan(0, crossfadeFloats);
                 int tailRead = _ringBuffer.Read(tailSpan);
 
-                int targetKeepFloats = Math.Max(requiredFloats * 2, 1024 * _channels);
+                int targetKeepFrames = (int)Math.Ceiling(ComputeTargetFillFrames(frameCount, effectivePkt, maxRingFrames)) + frameCount;
+                int targetKeepFloats = Math.Clamp(targetKeepFrames * _channels, requiredFloats * 2, (_ringBuffer.Capacity * 2) / 5);
                 int excessFloats = _ringBuffer.Count - targetKeepFloats;
                 if (excessFloats > _channels)
                 {
@@ -145,12 +218,16 @@ public sealed class CaptureStep : IGraphExecutionStep
             }
         }
 
-        // Update PI adaptive clock-drift compensator during steady-state hardware streaming
-        UpdateAdaptiveDriftController(frameCount);
+        // 4. Update critically-damped, time-scaled PI clock-drift compensator.
+        UpdateAdaptiveDriftController(frameCount, effectivePkt, maxRingFrames);
 
-        bool useAsrcPath = EnableXrunProtection &&
-                           EnableDriftCompensation &&
-                           (Math.Abs(_currentDriftRatio - 1.0) >= 1e-6 || _driftPhase >= 1e-6 || _asrcBufferedFrames > 4);
+        bool wantsAsrc = EnableXrunProtection &&
+                         EnableDriftCompensation &&
+                         (Math.Abs(_currentDriftRatio - 1.0) >= 1e-6 || _driftPhase >= 1e-6 || _asrcBufferedFrames > 4);
+
+        // Guard fast-path -> ASRC entry so the initial +2 lookahead frames never trigger a spurious underrun.
+        bool useAsrcPath = wantsAsrc &&
+                           (_asrcBufferedFrames > 4 || _ringBuffer.Count >= (frameCount + 4) * _channels);
 
         int readFrames;
         if (!useAsrcPath)
@@ -190,11 +267,12 @@ public sealed class CaptureStep : IGraphExecutionStep
                 }
             }
             _wasInUnderrun = false;
-            _underrunPrimeWaits = 0;
+            _primeElapsedFrames = 0;
         }
 
         if (readFrames > 0)
         {
+            _hasDeliveredAudio = true;
             int lastFrameOffset = (readFrames - 1) * _channels;
             for (int ch = 0; ch < _channels; ch++)
             {
@@ -205,7 +283,7 @@ public sealed class CaptureStep : IGraphExecutionStep
         if (readFrames < frameCount)
         {
             _wasInUnderrun = true;
-            _underrunPrimeWaits = 0;
+            _primeElapsedFrames = 0;
             _continuousBlocks = 0;
             ResetDriftState(preserveIntegrator: true);
 
@@ -221,11 +299,18 @@ public sealed class CaptureStep : IGraphExecutionStep
         else
         {
             _continuousBlocks++;
-            _underrunPrimeWaits = 0;
+            _primeElapsedFrames = 0;
         }
     }
 
-    private void UpdateAdaptiveDriftController(int frameCount)
+    private double ComputeTargetFillFrames(int frameCount, int effectivePkt, int maxRingFrames)
+    {
+        double jitterFrames = Math.Max(64.0, _nodeSampleRate * 0.002); // 2 ms
+        double rawTarget = effectivePkt + (frameCount * 0.75) + jitterFrames;
+        return Math.Clamp(rawTarget, Math.Max(frameCount, 128.0), maxRingFrames * 0.40);
+    }
+
+    private void UpdateAdaptiveDriftController(int frameCount, int effectivePkt, int maxRingFrames)
     {
         if (!EnableXrunProtection || !EnableDriftCompensation)
         {
@@ -233,44 +318,67 @@ public sealed class CaptureStep : IGraphExecutionStep
             return;
         }
 
+        bool isLive = Volatile.Read(ref _isLiveHardwareStream) != 0;
         int observedPkt = Volatile.Read(ref _observedCapturePacketFrames);
-        if (observedPkt <= 0 || _continuousBlocks < 4)
+        if ((!isLive && observedPkt <= 0) || _continuousBlocks < 4)
         {
             return;
         }
 
         int availFramesBefore = _ringBuffer.Count / _channels;
         int postReadFill = Math.Max(0, availFramesBefore - frameCount);
+        double dt = (double)frameCount / _nodeSampleRate;
 
+        // 1st-order low-pass filter (tau = 0.25s) attenuates 1..10ms packet sawtooth without phase lag issues.
+        double alphaFill = dt / (0.25 + dt);
         if (_filteredFillFrames < 0.0)
         {
             _filteredFillFrames = postReadFill;
         }
         else
         {
-            _filteredFillFrames = (_filteredFillFrames * 0.94) + (postReadFill * 0.06);
+            _filteredFillFrames += alphaFill * (postReadFill - _filteredFillFrames);
         }
 
-        int maxRingFrames = _ringBuffer.Capacity / _channels;
-        double targetFill = Math.Min(maxRingFrames * 0.35, Math.Max(Math.Max(frameCount, observedPkt) * 1.15, 192.0));
-        double lowThreshold = targetFill * 0.65;
-        double highThreshold = targetFill * 1.85;
+        double targetFill = ComputeTargetFillFrames(frameCount, effectivePkt, maxRingFrames);
+        double errorSeconds = (_filteredFillFrames - targetFill) / _nodeSampleRate;
 
-        if (_filteredFillFrames < lowThreshold || _filteredFillFrames > highThreshold)
+        // Critically-damped continuous PI controller (omega_n ~= 0.45 rad/s, zeta ~= 1.0),
+        // sample-rate and buffer-size invariant with anti-windup clamping.
+        const double kp = 0.90;
+        const double ki = 0.20;
+        const double maxDrift = 0.0025; // +-2500 ppm
+
+        double pTerm = kp * errorSeconds;
+        double candidateIntegrator = _driftIntegrator + (ki * errorSeconds * dt);
+        double candidateOutput = pTerm + candidateIntegrator;
+
+        bool satHigh = candidateOutput >= maxDrift;
+        bool satLow = candidateOutput <= -maxDrift;
+
+        if ((!satHigh && !satLow) ||
+            (satHigh && errorSeconds < 0.0) ||
+            (satLow && errorSeconds > 0.0))
         {
-            double error = (_filteredFillFrames - targetFill) / targetFill;
-            _driftIntegrator = Math.Clamp(_driftIntegrator + (error * 0.000025), -0.0015, 0.0015);
-            double targetRatio = Math.Clamp(1.0 + (error * 0.0015) + _driftIntegrator, 0.9975, 1.0025);
-            _currentDriftRatio = (_currentDriftRatio * 0.88) + (targetRatio * 0.12);
+            _driftIntegrator = Math.Clamp(candidateIntegrator, -maxDrift, maxDrift);
+        }
+
+        double control = Math.Clamp(pTerm + _driftIntegrator, -maxDrift, maxDrift);
+
+        // Preserve bit-exact 1:1 bypass when clocks are truly synchronous.
+        if (Math.Abs(control) < 2e-6 &&
+            Math.Abs(_driftIntegrator) < 2e-6 &&
+            Math.Abs(_currentDriftRatio - 1.0) < 2e-6 &&
+            _asrcBufferedFrames <= 4 &&
+            _driftPhase < 1e-6)
+        {
+            _currentDriftRatio = 1.0;
         }
         else
         {
-            double steadyRatio = Math.Clamp(1.0 + _driftIntegrator, 0.9985, 1.0015);
-            _currentDriftRatio = (_currentDriftRatio * 0.94) + (steadyRatio * 0.06);
-            if (Math.Abs(_driftIntegrator) < 1e-6 && Math.Abs(_currentDriftRatio - 1.0) < 1e-6)
-            {
-                _currentDriftRatio = 1.0;
-            }
+            double targetRatio = 1.0 + control;
+            double alphaRatio = dt / (0.05 + dt);
+            _currentDriftRatio += alphaRatio * (targetRatio - _currentDriftRatio);
         }
     }
 

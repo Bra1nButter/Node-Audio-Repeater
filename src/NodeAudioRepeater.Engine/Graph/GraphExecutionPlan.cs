@@ -22,6 +22,7 @@ public sealed class GraphExecutionPlan : IDisposable
     private readonly IReadOnlyDictionary<string, LockFreeSpscRingBuffer<float>> _renderBuffers;
     private readonly IReadOnlyDictionary<string, VolumeStep> _nodeVolumeSteps;
     private readonly IReadOnlyDictionary<string, CaptureStep> _captureSteps;
+    private readonly IReadOnlyDictionary<string, RenderOutputClockAdapter> _renderAdapters;
     private readonly LockFreeSpscRingBuffer<float>[] _allCaptureBuffers;
     private readonly LockFreeSpscRingBuffer<float>[] _allRenderBuffers;
 
@@ -30,6 +31,7 @@ public sealed class GraphExecutionPlan : IDisposable
     public long Generation { get; }
     public DateTimeOffset CompiledAt { get; }
     public int MaxFramesPerBuffer { get; }
+    public int MasterSampleRate { get; }
     public IReadOnlyList<IGraphExecutionStep> Steps => _steps;
 
     public GraphExecutionPlan(
@@ -43,11 +45,14 @@ public sealed class GraphExecutionPlan : IDisposable
         List<IDisposable> ownedDisposables,
         IReadOnlyDictionary<string, ISincResampler>? resamplers = null,
         IReadOnlyDictionary<string, VolumeStep>? nodeVolumeSteps = null,
-        IReadOnlyDictionary<string, CaptureStep>? captureSteps = null)
+        IReadOnlyDictionary<string, CaptureStep>? captureSteps = null,
+        int masterSampleRate = 48000,
+        IReadOnlyDictionary<string, RenderOutputClockAdapter>? renderAdapters = null)
     {
         Generation = generation;
         CompiledAt = DateTimeOffset.UtcNow;
         MaxFramesPerBuffer = maxFramesPerBuffer;
+        MasterSampleRate = masterSampleRate > 0 ? masterSampleRate : 48000;
         _steps = steps ?? throw new ArgumentNullException(nameof(steps));
         _context = new GraphExecutionContext(pool ?? throw new ArgumentNullException(nameof(pool)));
         _volumeControllers = volumeControllers ?? new Dictionary<string, IVolumeController>();
@@ -57,6 +62,7 @@ public sealed class GraphExecutionPlan : IDisposable
         _ownedDisposables = ownedDisposables ?? [];
         _nodeVolumeSteps = nodeVolumeSteps ?? new Dictionary<string, VolumeStep>();
         _captureSteps = captureSteps ?? new Dictionary<string, CaptureStep>();
+        _renderAdapters = renderAdapters ?? new Dictionary<string, RenderOutputClockAdapter>();
         _allCaptureBuffers = _captureBuffers.Values.ToArray();
         _allRenderBuffers = _renderBuffers.Values.ToArray();
     }
@@ -84,6 +90,28 @@ public sealed class GraphExecutionPlan : IDisposable
             step.NotifyCapturePacket(frameCount);
         }
     }
+
+    public void SetCaptureHardwarePeriod(string nodeId, int periodFrames)
+    {
+        if (_captureSteps.TryGetValue(nodeId, out var step))
+        {
+            step.SetHardwarePeriodFrames(periodFrames);
+        }
+    }
+
+    public void SetRenderHardwarePeriod(string nodeId, int periodFrames)
+    {
+        if (_renderAdapters.TryGetValue(nodeId, out var adapter))
+        {
+            adapter.SetHardwarePeriodFrames(periodFrames);
+        }
+    }
+
+    public RenderOutputClockAdapter? GetRenderAdapter(string nodeId) =>
+        _renderAdapters.GetValueOrDefault(nodeId);
+
+    public int GetRenderSampleRate(string nodeId) =>
+        _renderAdapters.TryGetValue(nodeId, out var adapter) ? adapter.SampleRate : MasterSampleRate;
 
     public void GetTotalXrunCounts(out long underruns, out long overruns)
     {

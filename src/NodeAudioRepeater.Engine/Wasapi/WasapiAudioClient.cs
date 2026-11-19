@@ -8,7 +8,8 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Low-level WASAPI audio client wrapper handling Exclusive & Shared mode initialization,
-/// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED retry protocol, IAudioClient3 integration, and native MixFormat fallback.
+/// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED retry protocol, IAudioClient3 integration,
+/// actual negotiated period reporting, and native MixFormat fallback.
 /// </summary>
 public sealed class WasapiAudioClient : IDisposable
 {
@@ -22,11 +23,13 @@ public sealed class WasapiAudioClient : IDisposable
     private readonly MMDevice _mmDevice;
     private AudioClient? _client;
     private WaveFormat? _negotiatedWaveFormat;
+    private int _actualPeriodFrames;
     private bool _isExclusive;
     private bool _disposed;
 
     public AudioClient Client => _client ?? throw new InvalidOperationException("Audio client is not initialized.");
     public WaveFormat? NegotiatedWaveFormat => _negotiatedWaveFormat;
+    public int ActualPeriodFrames => _actualPeriodFrames > 0 ? _actualPeriodFrames : (_client?.BufferSize ?? 0);
     public bool IsInitialized => _client != null;
     public bool IsExclusive => _isExclusive;
     public int BufferSize => Client.BufferSize;
@@ -103,6 +106,7 @@ public sealed class WasapiAudioClient : IDisposable
                 Guid.Empty);
         }
 
+        _actualPeriodFrames = _client.BufferSize;
         _client.SetEventHandle(eventHandle);
     }
 
@@ -153,6 +157,7 @@ public sealed class WasapiAudioClient : IDisposable
                     Guid.Empty);
 
                 _negotiatedWaveFormat = preferredSharedFormat;
+                _actualPeriodFrames = (int)periodFrames;
                 initialized = true;
             }
             catch (COMException)
@@ -183,6 +188,7 @@ public sealed class WasapiAudioClient : IDisposable
                     Guid.Empty);
 
                 _negotiatedWaveFormat = preferredSharedFormat;
+                _actualPeriodFrames = Math.Max(16, ComputeFrameCountFromHns(defaultPeriodHns, preferredSharedFormat.SampleRate));
                 initialized = true;
             }
             catch (COMException)
@@ -212,6 +218,7 @@ public sealed class WasapiAudioClient : IDisposable
                     Guid.Empty);
 
                 _negotiatedWaveFormat = rateMatchedFormat;
+                _actualPeriodFrames = Math.Max(16, ComputeFrameCountFromHns(defaultPeriodHns, rateMatchedFormat.SampleRate));
                 initialized = true;
             }
             catch (COMException)
@@ -238,6 +245,7 @@ public sealed class WasapiAudioClient : IDisposable
                 Guid.Empty);
 
             _negotiatedWaveFormat = mixFormat;
+            _actualPeriodFrames = Math.Max(16, ComputeFrameCountFromHns(defaultPeriodHns, mixFormat.SampleRate));
         }
 
         _client.SetEventHandle(eventHandle);

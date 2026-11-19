@@ -66,20 +66,41 @@ public bool ConnectPins(NodePinViewModel sourcePin, NodePinViewModel targetPin);
 
 ---
 
-## 2. Адаптивный захват (`CaptureStep`), План (`GraphExecutionPlan`) и Анти-сон (`VolumeStep`)
+## 2. Адаптивный захват (`CaptureStep`), Развязка выходов (`RenderOutputClockAdapter`), План (`GraphExecutionPlan`) и Анти-сон (`VolumeStep`)
 
 ```csharp
 public sealed class CaptureStep : IGraphExecutionStep
 {
     public bool EnableXrunProtection { get; set; }
-    public bool EnableDriftCompensation { get; set; } // 4-point Cubic Catmull-Rom micro-ASRC (+-2000 ppm)
+    public bool EnableDriftCompensation { get; set; } // 4-point Cubic Catmull-Rom micro-ASRC (+-2500 ppm)
     public double CurrentDriftRatio { get; }
+    public int EffectivePeriodFrames { get; }
+    public void SetHardwarePeriodFrames(int periodFrames);
     public void NotifyCapturePacket(int packetFrames);
+}
+
+public sealed class RenderOutputClockAdapter
+{
+    public string NodeName { get; }
+    public int SampleRate { get; }
+    public int Channels { get; }
+    public double CurrentDriftRatio { get; }
+    public bool EnableDriftCompensation { get; set; }
+    public bool IsLiveHardwareStream { get; }
+    public void SetHardwarePeriodFrames(int periodFrames);
+    public void ReadMaster(Span<float> dest, int frameCount, bool enableXrunProtection);
+    public void ReadSecondary(Span<float> dest, int frameCount, int masterPeriodFrames, bool enableXrunProtection);
+    public void Reset();
 }
 
 public sealed class GraphExecutionPlan : IDisposable
 {
+    public int MasterSampleRate { get; }
     public void NotifyCapturePacket(string nodeId, int frameCount);
+    public void SetCaptureHardwarePeriod(string nodeId, int periodFrames);
+    public void SetRenderHardwarePeriod(string nodeId, int periodFrames);
+    public RenderOutputClockAdapter? GetRenderAdapter(string nodeId);
+    public int GetRenderSampleRate(string nodeId);
     public void GetTotalXrunCounts(out long underruns, out long overruns); // Zero-allocation telemetry
     public void ResetAllXrunCounters();
 }

@@ -5,8 +5,8 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Resamples audio frames from source sample rate to destination sample rate via ISincResampler.
-/// Pre-warms freshly created resamplers proportionally to NominalRatio so the staging buffer always
-/// has sufficient lookahead taps across all rate ratios (including 192 kHz -> 48 kHz).
+/// Pre-warms freshly created resamplers proportionally to NominalRatio and bounds fractional remainders
+/// so staging lookahead remains stable across all rate ratios (44.1 / 48 / 96 / 192 kHz).
 /// </summary>
 public sealed class ResampleStep : IGraphExecutionStep
 {
@@ -65,7 +65,7 @@ public sealed class ResampleStep : IGraphExecutionStep
         {
             double exactOut = context.FrameCount * ((double)_targetSampleRate / _masterSampleRate) + _outFrameRemainder;
             outFrames = Math.Max(1, (int)Math.Round(exactOut));
-            _outFrameRemainder = exactOut - outFrames;
+            _outFrameRemainder = Math.Clamp(exactOut - outFrames, -1.0, 1.0);
         }
 
         int maxSlotFrames = context.Pool.SlotCapacityFloats / _channels;

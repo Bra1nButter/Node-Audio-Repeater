@@ -4,7 +4,8 @@ namespace NodeAudioRepeater.Engine.Graph.Steps;
 
 /// <summary>
 /// Pushes mixed/processed audio frames from an intermediate scratch slot into an OutputDeviceNode's SPSC ring buffer.
-/// Includes active XRun overrun protection so multi-output topologies with independent hardware clocks never overflow.
+/// Steady-state clock drift on secondary outputs is regulated smoothly by RenderOutputClockAdapter's micro-ASRC;
+/// RenderStep retains an emergency full-ring safety valve so writes never stall.
 /// </summary>
 public sealed class RenderStep : IGraphExecutionStep
 {
@@ -35,10 +36,9 @@ public sealed class RenderStep : IGraphExecutionStep
         if (EnableXrunProtection)
         {
             int freeFloats = _ringBuffer.Capacity - _ringBuffer.Count;
-            int maxSafeBacklogFloats = Math.Max(totalFloats * 6, 2048 * _channels);
-            if (freeFloats < totalFloats || (_ringBuffer.Count > maxSafeBacklogFloats && _ringBuffer.Count > (_ringBuffer.Capacity * 3) / 4))
+            if (freeFloats < totalFloats)
             {
-                int targetDrain = Math.Max(totalFloats * 2, _ringBuffer.Capacity / 4);
+                int targetDrain = Math.Max(totalFloats * 2, _ringBuffer.Capacity / 8);
                 int alignedDrain = (targetDrain / _channels) * _channels;
                 _ringBuffer.DiscardOldest(alignedDrain);
             }

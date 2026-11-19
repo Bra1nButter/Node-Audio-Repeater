@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using NodeAudioRepeater.Core.Dsp;
 using NodeAudioRepeater.Core.Interfaces;
 using NodeAudioRepeater.Core.Models;
 using NodeAudioRepeater.Engine.Interop;
@@ -10,10 +11,8 @@ namespace NodeAudioRepeater.Engine.Wasapi;
 
 /// <summary>
 /// Production implementation of IAudioStreamClient managing real-time WASAPI capture and render,
-/// dedicated MMCSS Pro Audio threading, event-driven loops, and transparent hardware format adaptation.
-/// Split across:
-/// - WasapiStreamClient.cs (Lifecycle, Start/Stop/Dispose & resource management)
-/// - WasapiStreamClient.Loops.cs (MMCSS real-time capture/render loops & channel adaptation)
+/// dedicated MMCSS Pro Audio threading, event-driven loops, actual hardware period exposure,
+/// and transparent hardware format/rate adaptation.
 /// </summary>
 public sealed partial class WasapiStreamClient : IAudioStreamClient
 {
@@ -25,6 +24,7 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
 
     private WasapiAudioClient? _audioClient;
     private AudioFormat _hardwareFormat;
+    private SincResampler? _hwRateAdapter;
     private Thread? _workerThread;
     private AudioCallback? _callback;
     private TimerResolutionScope? _timerScope;
@@ -35,13 +35,17 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
 
     private float[]? _conversionBuffer;
     private float[]? _channelAdaptBuffer;
+    private float[]? _rateAdaptBuffer;
+    private double _renderRateRemainder;
     private volatile bool _isRunning;
     private bool _disposed;
 
     public AudioDeviceInfo Device => _device;
     public AudioStreamConfig Config => _config;
+    public AudioFormat HardwareFormat => _hardwareFormat;
     public bool IsRunning => _isRunning;
     public int ActualBufferFrameSize => _audioClient?.BufferSize ?? _config.BufferFrameSize;
+    public int ActualPeriodFrames => _audioClient?.ActualPeriodFrames ?? _config.BufferFrameSize;
     public double ActualLatencyMilliseconds => (double)ActualBufferFrameSize / _streamFormat.SampleRate * 1000.0;
 
     public event EventHandler<Exception>? StreamErrorOccurred;
@@ -75,6 +79,7 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
             _callback = callback;
             _stopEvent.Reset();
             _bufferReadyEvent.Reset();
+            _renderRateRemainder = 0.0;
 
             WaveFormat waveFormat = ConvertToWaveFormat(_streamFormat, _config.ExclusiveMode);
             _audioClient = new WasapiAudioClient(_mmDevice);
@@ -96,10 +101,27 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
             int hwBitDepth = negotiated.BitsPerSample is 16 or 24 or 32 ? negotiated.BitsPerSample : 32;
             _hardwareFormat = new AudioFormat(negotiated.SampleRate, hwBitDepth, negotiated.Channels, hwEncoding);
 
-            int maxFrames = Math.Max(Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2, 8192);
+            if (_hardwareFormat.SampleRate != _streamFormat.SampleRate)
+            {
+                int srcRate = _device.IsCapture ? _hardwareFormat.SampleRate : _streamFormat.SampleRate;
+                int dstRate = _device.IsCapture ? _streamFormat.SampleRate : _hardwareFormat.SampleRate;
+                int ch = _streamFormat.Channels;
+                _hwRateAdapter = new SincResampler(new ResamplerConfig(srcRate, dstRate, ch));
+
+                int warmupFrames = Math.Max(32, (int)Math.Ceiling(20.0 * Math.Max(1.0, _hwRateAdapter.NominalRatio)));
+                float[] warmupIn = new float[warmupFrames * ch];
+                float[] warmupOut = new float[ch];
+                _hwRateAdapter.ProcessInterleaved(warmupIn, warmupOut, out _, out _);
+            }
+
+            double rateRatio = Math.Max(1.0,
+                Math.Max((double)_streamFormat.SampleRate / _hardwareFormat.SampleRate,
+                         (double)_hardwareFormat.SampleRate / _streamFormat.SampleRate));
+            int maxFrames = Math.Max((int)Math.Ceiling(Math.Max(_audioClient.BufferSize, _config.BufferFrameSize) * 2 * rateRatio), 8192);
             int maxCh = Math.Max(_streamFormat.Channels, _hardwareFormat.Channels);
             _conversionBuffer = new float[maxFrames * maxCh];
             _channelAdaptBuffer = new float[maxFrames * maxCh];
+            _rateAdaptBuffer = _hwRateAdapter != null ? new float[maxFrames * maxCh] : null;
 
             _timerScope?.Dispose();
             _timerScope = TimerResolutionScope.Acquire();
@@ -157,6 +179,12 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
 
     private void TeardownAudioClientUnderLock()
     {
+        if (_hwRateAdapter != null)
+        {
+            try { _hwRateAdapter.Dispose(); } catch { }
+            _hwRateAdapter = null;
+        }
+
         if (_audioClient != null)
         {
             try { _audioClient.Stop(); } catch { }

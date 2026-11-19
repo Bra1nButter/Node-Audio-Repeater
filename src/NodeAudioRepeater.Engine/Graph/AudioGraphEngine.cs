@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using NodeAudioRepeater.Core.Graph;
 using NodeAudioRepeater.Core.Interfaces;
 using NodeAudioRepeater.Core.Models;
@@ -11,7 +13,7 @@ namespace NodeAudioRepeater.Engine.Graph;
 /// Orchestrates capture devices, execution plan processing, and render devices.
 /// Split across partial files:
 /// - AudioGraphEngine.cs (Core lifecycle & graph management)
-/// - AudioGraphEngine.Streaming.cs (Real-time callbacks, multi-output deficit pumping, PLC & WASAPI client sync)
+/// - AudioGraphEngine.Streaming.cs (Single Master Clock scheduling, secondary render micro-ASRC, failover & WASAPI sync)
 /// - AudioGraphEngine.Diagnostics.cs (Per-node errors, XRun counters & isolated node restart)
 /// </summary>
 public sealed partial class AudioGraphEngine : IDisposable
@@ -29,6 +31,9 @@ public sealed partial class AudioGraphEngine : IDisposable
     private AudioRoutingGraphModel? _graph;
     private int _bufferFrameSize = 128;
     private volatile string? _masterClockNodeId;
+    private long _lastMasterTickTimestamp;
+    private long _engineStartTimestamp;
+    private int _masterPeriodFrames = 128;
     private volatile bool _isRunning;
     private bool _enableXrunProtection = true;
     private bool _disposed;
@@ -37,6 +42,7 @@ public sealed partial class AudioGraphEngine : IDisposable
 
     public bool IsRunning => _isRunning;
     public int BufferFrameSize => _bufferFrameSize;
+    public string? MasterClockNodeId => _masterClockNodeId;
     public GraphExecutionPlan? ActivePlan => _coordinator.ActivePlan;
     public AudioRoutingGraphModel? Graph => _graph;
     public IReadOnlyDictionary<string, IAudioStreamClient> ActiveClients => _activeClients;
@@ -104,6 +110,8 @@ public sealed partial class AudioGraphEngine : IDisposable
                 _coordinator.SwapPlan(plan);
             }
 
+            Volatile.Write(ref _lastMasterTickTimestamp, 0);
+            Volatile.Write(ref _engineStartTimestamp, Stopwatch.GetTimestamp());
             _isRunning = true;
             SynchronizeStreamClientsCore();
         }
@@ -121,6 +129,7 @@ public sealed partial class AudioGraphEngine : IDisposable
                 try { client.Stop(); } catch { }
             }
 
+            Volatile.Write(ref _lastMasterTickTimestamp, 0);
             _renderPlcStates.Clear();
             ClearAllNodeErrors();
         }

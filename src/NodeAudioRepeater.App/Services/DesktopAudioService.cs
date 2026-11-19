@@ -99,7 +99,8 @@ public sealed class DesktopAudioService : IDisposable
 
         var masterOutput = graph.Nodes
             .OfType<OutputDeviceNode>()
-            .FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
+            .FirstOrDefault(n => !n.IsMuted && graph.GetIncomingLinks(n.Id).Any())
+            ?? graph.Nodes.OfType<OutputDeviceNode>().FirstOrDefault(n => graph.GetIncomingLinks(n.Id).Any())
             ?? graph.Nodes.OfType<OutputDeviceNode>().FirstOrDefault();
 
         if (masterOutput != null)
