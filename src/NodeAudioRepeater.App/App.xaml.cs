@@ -1,5 +1,7 @@
 using System;
+using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 using NodeAudioRepeater.App.Services;
 using NodeAudioRepeater.App.ViewModels;
 
@@ -7,8 +9,8 @@ namespace NodeAudioRepeater.App;
 
 /// <summary>
 /// Application lifecycle host supporting true Headless Tray Mode:
-/// owns MainViewModel and TrayIconService independently so MainWindow (HWND + WPF VisualTree + Direct3D surfaces)
-/// can be completely unloaded in tray (~15-25 MB RAM) and recreated seamlessly on restore without interrupting audio.
+/// - Native MainWindow destruction on close-to-tray (no re-entrant Close(), zero visual remnants);
+/// - Low-priority UI thread reconstruction + deferred 30 Hz meter start on restore so WASAPI audio never crackles.
 /// </summary>
 public partial class App : Application
 {
@@ -58,48 +60,107 @@ public partial class App : Application
 
         if (_viewModel.StartMinimized)
         {
-            // Boot straight into Headless Tray Mode without ever instantiating MainWindow / Direct3D surfaces.
             _trayIconService.Show(_viewModel.BuildTrayTooltipText());
             _viewModel.EnterBackgroundMode();
         }
         else
         {
-            ShowOrRestoreMainWindow();
+            ShowOrRestoreMainWindow(isRestoringFromTray: false);
         }
     }
 
-    private void ShowOrRestoreMainWindow()
+    private void ShowOrRestoreMainWindow(bool isRestoringFromTray)
     {
         if (_isShuttingDown || _viewModel == null) return;
 
-        _viewModel.ExitBackgroundMode();
+        bool audioRunning = _viewModel.IsRunning;
+        _viewModel.ExitBackgroundMode(deferMeterStart: isRestoringFromTray && audioRunning);
 
-        if (_activeWindow == null)
+        Thread uiThread = Thread.CurrentThread;
+        ThreadPriority prevPriority = uiThread.Priority;
+        bool loweredPriority = isRestoringFromTray && audioRunning && _activeWindow == null;
+
+        try
         {
-            var win = new MainWindow(_viewModel, isAppManaged: true)
+            if (loweredPriority)
             {
-                Width = _savedWidth,
-                Height = _savedHeight
-            };
-
-            if (!double.IsNaN(_savedLeft) && !double.IsNaN(_savedTop))
-            {
-                win.WindowStartupLocation = WindowStartupLocation.Manual;
-                win.Left = _savedLeft;
-                win.Top = _savedTop;
+                // Keep UI thread strictly below MMCSS Critical / Highest WASAPI threads during WPF XAML + D3D rebuild
+                uiThread.Priority = ThreadPriority.BelowNormal;
             }
 
-            win.CloseToTrayRequested += (_, _) => MoveToBackgroundTray();
-            win.ExplicitCloseRequested += (_, _) => ExitApplication();
-            _activeWindow = win;
+            if (_activeWindow == null)
+            {
+                var win = new MainWindow(_viewModel, isAppManaged: true)
+                {
+                    Width = _savedWidth,
+                    Height = _savedHeight
+                };
+
+                if (!double.IsNaN(_savedLeft) && !double.IsNaN(_savedTop))
+                {
+                    win.WindowStartupLocation = WindowStartupLocation.Manual;
+                    win.Left = _savedLeft;
+                    win.Top = _savedTop;
+                }
+
+                win.BeforeCloseToTray += OnWindowBeforeCloseToTray;
+                win.ClosedToTray += OnWindowClosedToTray;
+                win.CloseToTrayRequested += (_, _) => MoveToBackgroundTray();
+                win.ExplicitCloseRequested += (_, _) => ExitApplication();
+                _activeWindow = win;
+            }
+
+            MainWindow = _activeWindow;
+            _activeWindow.Show();
+            _activeWindow.WindowState = _savedWindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+            _activeWindow.Activate();
+            _activeWindow.Focus();
+            _trayIconService?.Hide();
+        }
+        finally
+        {
+            if (loweredPriority)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    try { uiThread.Priority = prevPriority; } catch { }
+                    _viewModel?.ResumeForegroundMeterTimer();
+                }));
+            }
+            else if (isRestoringFromTray && audioRunning)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+                {
+                    _viewModel?.ResumeForegroundMeterTimer();
+                }));
+            }
+        }
+    }
+
+    private void OnWindowBeforeCloseToTray(object? sender, EventArgs e)
+    {
+        if (sender is Window win)
+        {
+            CaptureWindowGeometry(win);
+        }
+        if (_viewModel != null)
+        {
+            _trayIconService?.Show(_viewModel.BuildTrayTooltipText());
+        }
+    }
+
+    private void OnWindowClosedToTray(object? sender, EventArgs e)
+    {
+        if (_isShuttingDown || _viewModel == null) return;
+
+        if (ReferenceEquals(_activeWindow, sender))
+        {
+            _activeWindow = null;
+            MainWindow = null;
         }
 
-        MainWindow = _activeWindow;
-        _activeWindow.Show();
-        _activeWindow.WindowState = _savedWindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
-        _activeWindow.Activate();
-        _activeWindow.Focus();
-        _trayIconService?.Hide();
+        _trayIconService?.Show(_viewModel.BuildTrayTooltipText());
+        _viewModel.EnterBackgroundMode();
     }
 
     private void MoveToBackgroundTray()
@@ -114,15 +175,13 @@ public partial class App : Application
 
             if (_viewModel.OptimizeMemoryInTrayMode)
             {
+                // CloseForTray hides first and closes cleanly; OnWindowClosedToTray finishes EnterBackgroundMode()
                 var windowToDestroy = _activeWindow;
-                _activeWindow = null;
-                MainWindow = null;
-                windowToDestroy.CloseAndDetachForTray();
+                windowToDestroy.CloseForTray();
+                return;
             }
-            else
-            {
-                _activeWindow.Hide();
-            }
+
+            _activeWindow.Hide();
         }
 
         _viewModel.EnterBackgroundMode();
@@ -130,7 +189,7 @@ public partial class App : Application
 
     private void RestoreFromBackgroundTray()
     {
-        ShowOrRestoreMainWindow();
+        ShowOrRestoreMainWindow(isRestoringFromTray: true);
     }
 
     private void CaptureWindowGeometry(Window win)
@@ -166,7 +225,8 @@ public partial class App : Application
             {
                 var win = _activeWindow;
                 _activeWindow = null;
-                win.CloseAndDetachForTray();
+                MainWindow = null;
+                win.CloseForExit();
             }
         }
         catch

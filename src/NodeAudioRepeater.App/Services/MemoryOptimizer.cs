@@ -8,9 +8,9 @@ namespace NodeAudioRepeater.App.Services;
 
 /// <summary>
 /// Reclaims WPF/DirectX UI and cold CLR working-set pages when transitioning to Headless Tray Mode.
-/// - When audio is actively streaming: runs strictly non-blocking concurrent Gen2 GC on a low-priority thread,
-///   trims cold pages via EmptyWorkingSet, and IMMEDIATELY pre-touches active hot audio pages (~1-3 MB)
-///   on the background thread so real-time WASAPI threads suffer ZERO page faults and ZERO stutter.
+/// - When audio is streaming: runs on ThreadPriority.Lowest under SustainedLowLatency GC,
+///   waits for MainWindow HWND/D3D teardown, performs one non-blocking Gen2 sweep + single Working Set trim,
+///   and immediately pre-touches ALL active audio ring/scratch/WASAPI buffers to prevent audio-thread page faults.
 /// - When audio is stopped: performs full LOH compaction + Working Set trim (~8-15 MB idle footprint).
 /// </summary>
 public static class MemoryOptimizer
@@ -46,7 +46,7 @@ public static class MemoryOptimizer
     public static void OptimizeForBackgroundMode(
         bool isAudioEngineRunning = true,
         Action? touchHotAudioPages = null,
-        int initialDelayMs = 350)
+        int initialDelayMs = 600)
     {
         CancellationToken token;
         lock (_sync)
@@ -64,7 +64,7 @@ public static class MemoryOptimizer
         {
             Name = "MemoryOptimizer-TrayTrim",
             IsBackground = true,
-            Priority = ThreadPriority.BelowNormal
+            Priority = ThreadPriority.Lowest
         };
         thread.Start();
     }
@@ -82,31 +82,20 @@ public static class MemoryOptimizer
 
             if (isAudioEngineRunning)
             {
-                // Pass 1: Non-blocking concurrent Gen2 GC sweeps destroyed MainWindow VisualTree without STW freezes.
+                // Non-blocking concurrent Gen2 sweep frees dead MainWindow VisualTree without STW pauses.
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
 
-                if (ct.WaitHandle.WaitOne(250))
+                if (ct.WaitHandle.WaitOne(350))
                     return;
 
-                // Trim cold WPF / Direct3D / CLR startup pages, then immediately pre-touch hot audio buffers
-                // from this background thread so WASAPI threads stay 100% glitch-free.
-                TrimProcessWorkingSet();
-                touchHotAudioPages?.Invoke();
-
-                // Pass 2: Catch finalized unmanaged WPF/D3D COM wrappers released asynchronously.
-                if (ct.WaitHandle.WaitOne(1400))
-                    return;
-
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
-                if (ct.WaitHandle.WaitOne(200))
-                    return;
-
+                // Single clean trim of cold WPF/Direct3D/startup pages, immediately followed by
+                // pre-touching all hot audio ring/scratch/WASAPI buffers on this background thread.
                 TrimProcessWorkingSet();
                 touchHotAudioPages?.Invoke();
                 return;
             }
 
-            // Engine is stopped: safe to perform full LOH compaction + finalizer drain + Working Set trim.
+            // Engine is stopped: full LOH compaction + finalizer drain + Working Set trim.
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();

@@ -126,7 +126,7 @@ public sealed class DesktopAudioService : IDisposable
 
     public void ResetAllAutoBufferTuning() => _autoBufferSupervisor.ResetAll();
 
-    public void TouchHotAudioPages() => _engine.ActivePlan?.TouchHotAudioPages();
+    public void TouchHotAudioPages() => _engine.TouchHotAudioPages();
 
     public void ResetNodeXrunCounters(string nodeId) => _engine.ResetNodeXrunCounters(nodeId);
 

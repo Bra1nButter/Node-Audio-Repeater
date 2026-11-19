@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Windows;
 using System.Windows.Threading;
 using NodeAudioRepeater.App;
 using NodeAudioRepeater.App.Services;
@@ -31,7 +32,6 @@ public sealed class TrayMemoryOptimizationTests
 
         plan.TouchHotAudioPages();
         plan.Dispose();
-        // Must remain safe and no-op after disposal
         plan.TouchHotAudioPages();
     }
 
@@ -80,8 +80,9 @@ public sealed class TrayMemoryOptimizationTests
             Assert.Contains("Активен", lastTooltip);
             Assert.True(vm.IsRunning);
 
-            vm.ExitBackgroundMode();
+            vm.ExitBackgroundMode(deferMeterStart: true);
             Assert.False(vm.IsInBackgroundTrayMode);
+            vm.ResumeForegroundMeterTimer();
             Assert.True(vm.IsRunning);
         }
         finally
@@ -91,24 +92,33 @@ public sealed class TrayMemoryOptimizationTests
     }
 
     [Fact]
-    public void MainWindow_CloseAndDetachForTray_AllowsGarbageCollectionWhileEngineStaysRunning()
+    public void MainWindow_UserCloseXWithMinimizeToTray_ClosesCleanlyWithNoRemnantAndGetsCollected()
     {
         Exception? staException = null;
+        bool beforeEventFired = false;
+        bool closedToTrayFired = false;
+        bool windowStillVisibleAfterClose = true;
         bool engineStillRunning = false;
         bool windowCollected = false;
 
         var staThread = new Thread(() =>
         {
-            string tempSettings = Path.Combine(Path.GetTempPath(), $"nar_win_gc_{Guid.NewGuid():N}.json");
+            string tempSettings = Path.Combine(Path.GetTempPath(), $"nar_win_closex_{Guid.NewGuid():N}.json");
             try
             {
                 var mockEnum = MockAudioDeviceEnumerator.CreateWithDefaultTestDevices();
                 using var audioSvc = new DesktopAudioService(mockEnum);
                 var settingsSvc = new AppSettingsService(tempSettings);
                 using var vm = new MainViewModel(audioSvc, new StringDslService(), settingsSvc);
+                vm.MinimizeToTrayOnClose = true;
+                vm.OptimizeMemoryInTrayMode = true;
                 vm.StartEngine();
 
-                WeakReference weakWindow = CreateAndDetachWindow(vm);
+                WeakReference weakWindow = ShowAndSimulateCloseButtonX(
+                    vm,
+                    () => beforeEventFired = true,
+                    () => closedToTrayFired = true,
+                    out windowStillVisibleAfterClose);
 
                 PumpDispatcherBriefly();
 
@@ -137,17 +147,41 @@ public sealed class TrayMemoryOptimizationTests
         staThread.Start();
         Assert.True(staThread.Join(15000), "STA test thread timed out.");
         Assert.Null(staException);
-        Assert.True(engineStillRunning, "Audio engine must remain running after MainWindow is unloaded for tray.");
-        Assert.True(windowCollected, "MainWindow should be garbage-collected after CloseAndDetachForTray() with zero memory leaks.");
+        Assert.True(beforeEventFired, "BeforeCloseToTray should fire when user clicks X.");
+        Assert.True(closedToTrayFired, "ClosedToTray should fire after native window close.");
+        Assert.False(windowStillVisibleAfterClose, "Window must NOT remain visible as a remnant after Close().");
+        Assert.True(engineStillRunning, "Audio engine must remain running after MainWindow closes to tray.");
+        Assert.True(windowCollected, "MainWindow must be garbage-collected after closing to tray.");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference CreateAndDetachWindow(MainViewModel vm)
+    private static WeakReference ShowAndSimulateCloseButtonX(
+        MainViewModel vm,
+        Action onBefore,
+        Action onClosedToTray,
+        out bool stillVisible)
     {
-        var window = new MainWindow(vm, isAppManaged: true);
-        var weakRef = new WeakReference(window);
-        window.CloseAndDetachForTray();
-        return weakRef;
+        var window = new MainWindow(vm, isAppManaged: true)
+        {
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -32000,
+            Top = -32000,
+            Width = 920,
+            Height = 600
+        };
+        window.BeforeCloseToTray += (_, _) => onBefore();
+        window.ClosedToTray += (_, _) => onClosedToTray();
+        window.Show();
+        PumpDispatcherBriefly();
+
+        // Simulate user clicking the native X close button
+        window.Close();
+        PumpDispatcherBriefly();
+
+        stillVisible = window.IsVisible;
+        return new WeakReference(window);
     }
 
     private static void PumpDispatcherBriefly()

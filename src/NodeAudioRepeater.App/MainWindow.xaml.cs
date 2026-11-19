@@ -9,21 +9,30 @@ using NodeAudioRepeater.App.ViewModels;
 namespace NodeAudioRepeater.App;
 
 /// <summary>
-/// Main application window supporting both App-managed Headless Tray teardown (zero leaks, ~15-25 MB in tray)
+/// Main application window supporting both App-managed Headless Tray teardown (zero visual remnants, zero leaks)
 /// and standalone construction for automated UI tests.
 /// </summary>
 public partial class MainWindow : Window
 {
+    private enum PendingCloseAction
+    {
+        None = 0,
+        CloseToTray = 1,
+        ExitApplication = 2
+    }
+
     private MainViewModel? _viewModel;
     private readonly TrayIconService? _standaloneTrayIconService;
     private readonly bool _isAppManaged;
     private readonly bool _ownsViewModel;
     private bool _isExplicitExitRequested;
-    private bool _isDetachingForTray;
     private bool _isDetached;
+    private PendingCloseAction _pendingCloseAction = PendingCloseAction.None;
 
     public MainViewModel ViewModel => _viewModel!;
 
+    public event EventHandler? BeforeCloseToTray;
+    public event EventHandler? ClosedToTray;
     public event EventHandler? CloseToTrayRequested;
     public event EventHandler? ExplicitCloseRequested;
 
@@ -78,23 +87,43 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Completely detaches all event handlers, interaction references, and DataContext,
-    /// then closes the HWND so WPF Direct3D surfaces and VisualTree can be fully reclaimed by GC.
+    /// Initiates a clean hide + native Close() when transitioning to Headless Tray Mode from a toolbar button.
+    /// DataContext is detached strictly inside OnClosed (never while visible).
+    /// </summary>
+    public void CloseForTray()
+    {
+        _pendingCloseAction = PendingCloseAction.CloseToTray;
+        try { if (IsVisible) Hide(); } catch { }
+        try { Close(); } catch { }
+    }
+
+    /// <summary>
+    /// Initiates a clean exit close requested by the App host.
+    /// </summary>
+    public void CloseForExit()
+    {
+        _pendingCloseAction = PendingCloseAction.ExitApplication;
+        try { if (IsVisible) Hide(); } catch { }
+        try { Close(); } catch { }
+    }
+
+    /// <summary>
+    /// Closes and detaches all bindings immediately (used by tests and non-visible teardown).
     /// </summary>
     public void CloseAndDetachForTray()
     {
-        _isDetachingForTray = true;
+        _pendingCloseAction = PendingCloseAction.CloseToTray;
+        if (IsVisible)
+        {
+            try { Hide(); } catch { }
+        }
+
+        if (IsLoaded || IsVisible)
+        {
+            try { Close(); } catch { }
+        }
+
         DetachBindingsAndReferences();
-        try
-        {
-            if (IsLoaded || IsVisible)
-            {
-                Close();
-            }
-        }
-        catch
-        {
-        }
     }
 
     private void DetachBindingsAndReferences()
@@ -118,6 +147,8 @@ public partial class MainWindow : Window
             }
         }
 
+        BeforeCloseToTray = null;
+        ClosedToTray = null;
         CloseToTrayRequested = null;
         ExplicitCloseRequested = null;
         DataContext = null;
@@ -154,20 +185,30 @@ public partial class MainWindow : Window
 
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
-        if (_isDetachingForTray || _viewModel == null)
+        if (_viewModel == null || _pendingCloseAction != PendingCloseAction.None)
             return;
 
         if (_isAppManaged)
         {
             if (_viewModel.MinimizeToTrayOnClose)
             {
-                e.Cancel = true;
-                CloseToTrayRequested?.Invoke(this, EventArgs.Empty);
+                if (_viewModel.OptimizeMemoryInTrayMode)
+                {
+                    // Let Win32/WPF close the window natively (do NOT cancel or call Close() re-entrantly!)
+                    // Geometry is captured now; DataContext is cleared only inside OnMainWindowClosed after HWND closes.
+                    _pendingCloseAction = PendingCloseAction.CloseToTray;
+                    BeforeCloseToTray?.Invoke(this, EventArgs.Empty);
+                }
+                else
+                {
+                    // Hide-only mode: cancel close and defer Hide() cleanly outside OnClosing.
+                    e.Cancel = true;
+                    Dispatcher.BeginInvoke(() => CloseToTrayRequested?.Invoke(this, EventArgs.Empty));
+                }
             }
             else
             {
-                e.Cancel = true;
-                ExplicitCloseRequested?.Invoke(this, EventArgs.Empty);
+                _pendingCloseAction = PendingCloseAction.ExitApplication;
             }
             return;
         }
@@ -175,16 +216,32 @@ public partial class MainWindow : Window
         if (!_isExplicitExitRequested && _viewModel.MinimizeToTrayOnClose)
         {
             e.Cancel = true;
-            MoveToBackgroundTray();
+            Dispatcher.BeginInvoke(MoveToBackgroundTray);
         }
     }
 
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
+        var closeAction = _pendingCloseAction;
+        var closedToTrayHandler = ClosedToTray;
+        var explicitCloseHandler = ExplicitCloseRequested;
         var vmToDispose = _ownsViewModel ? _viewModel : null;
+
         DetachBindingsAndReferences();
         _standaloneTrayIconService?.Dispose();
         vmToDispose?.Dispose();
+
+        if (_isAppManaged)
+        {
+            if (closeAction == PendingCloseAction.CloseToTray)
+            {
+                closedToTrayHandler?.Invoke(this, EventArgs.Empty);
+            }
+            else if (closeAction == PendingCloseAction.ExitApplication)
+            {
+                explicitCloseHandler?.Invoke(this, EventArgs.Empty);
+            }
+        }
     }
 
     public void MoveToBackgroundTray()

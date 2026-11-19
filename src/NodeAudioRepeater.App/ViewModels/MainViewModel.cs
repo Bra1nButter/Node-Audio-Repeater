@@ -954,7 +954,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public void ExitBackgroundMode()
+    public void ExitBackgroundMode() => ExitBackgroundMode(deferMeterStart: false);
+
+    public void ExitBackgroundMode(bool deferMeterStart)
     {
         if (!_isInBackgroundTrayMode) return;
         IsInBackgroundTrayMode = false;
@@ -964,8 +966,20 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         var bgTimer = Interlocked.Exchange(ref _backgroundTelemetryTimer, null);
         bgTimer?.Dispose();
 
+        if (!deferMeterStart)
+        {
+            ResumeForegroundMeterTimer();
+        }
+    }
+
+    public void ResumeForegroundMeterTimer()
+    {
+        if (_disposed || _isInBackgroundTrayMode) return;
         _meterTimer.Interval = TimeSpan.FromMilliseconds(33);
-        _meterTimer.Start();
+        if (!_meterTimer.IsEnabled)
+        {
+            _meterTimer.Start();
+        }
         UpdateNodeTelemetry();
     }
 

@@ -38,6 +38,7 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
     private float[]? _rateAdaptBuffer;
     private double _renderRateRemainder;
     private long _hardwareDiscontinuityCount;
+    private volatile float _pageTouchSink;
     private volatile bool _isRunning;
     private bool _disposed;
 
@@ -66,6 +67,30 @@ public sealed partial class WasapiStreamClient : IAudioStreamClient
 
     public void ResetHardwareDiscontinuityCount() =>
         Interlocked.Exchange(ref _hardwareDiscontinuityCount, 0);
+
+    /// <summary>
+    /// Touches one float per 4 KB OS page of active WASAPI conversion/adaptation buffers
+    /// so background Working Set trimming does not cause page faults on real-time audio threads.
+    /// </summary>
+    public void TouchHotPages()
+    {
+        float acc = 0f;
+        acc += TouchBuffer(_conversionBuffer);
+        acc += TouchBuffer(_channelAdaptBuffer);
+        acc += TouchBuffer(_rateAdaptBuffer);
+        _pageTouchSink = acc;
+    }
+
+    private static float TouchBuffer(float[]? buf)
+    {
+        if (buf == null) return 0f;
+        float acc = 0f;
+        for (int i = 0; i < buf.Length; i += 1024)
+        {
+            acc += buf[i];
+        }
+        return acc;
+    }
 
     public void Start(AudioCallback callback)
     {
